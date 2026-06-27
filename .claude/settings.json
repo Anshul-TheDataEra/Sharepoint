@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Get-ChildItem -Path \"c:\\\\Users\\\\anshu\\\\Downloads\\\\New folder \\(5\\)\" -Recurse -Force)",
+      "Bash(Select-Object FullName, PSIsContainer)",
+      "Bash(Sort-Object FullName)",
+      "PowerShell(head -30)",
+      "PowerShell(tree \"c:\\\\Users\\\\anshu\\\\Downloads\\\\New folder \\(5\\)\" -L 3 -I \"node_modules|__pycache__|.git|dist|temp|lib|release|build\")",
+      "WebFetch(domain:login.microsoftonline.com)",
+      "PowerShell($func = Get-Command func -ErrorAction SilentlyContinue; if \\($func\\) { \"func: $\\($func.Source\\)\" } else { \"func: NOT FOUND\" }; $az = Get-Command az -ErrorAction SilentlyContinue; if \\($az\\) { \"az: $\\($az.Source\\)\" } else { \"az: NOT FOUND\" })",
+      "PowerShell(func --version)",
+      "PowerShell(az account show --query \"{name:name, user:user.name, tenantId:tenantId}\" -o json 2>$null)",
+      "PowerShell(if \\(-not $?\\) { \"AZ NOT LOGGED IN\" })",
+      "PowerShell($base = \"https://spversionarchival-e3fdgyhmaqafetb2.canadacentral-01.azurewebsites.net/api\"; try { $r = Invoke-WebRequest -Uri \"$base/listversions?file_name=__connectivity_test__.xlsx\" -UseBasicParsing -TimeoutSec 60; \"HTTP $\\($r.StatusCode\\)\"; $r.Content } catch { \"HTTP $\\($_.Exception.Response.StatusCode.value__\\)\"; $reader = New-Object System.IO.StreamReader\\($_.Exception.Response.GetResponseStream\\(\\)\\); $reader.ReadToEnd\\(\\) })",
+      "PowerShell($base = \"https://spversionarchival-e3fdgyhmaqafetb2.canadacentral-01.azurewebsites.net/api\"; try { $r = Invoke-WebRequest -Uri \"$base/listversions?file_name=TestReport.xlsx\" -UseBasicParsing -TimeoutSec 60; \"HTTP $\\($r.StatusCode\\)\"; $r.Content } catch { \"HTTP $\\($_.Exception.Response.StatusCode.value__\\)\"; $reader = New-Object System.IO.StreamReader\\($_.Exception.Response.GetResponseStream\\(\\)\\); $reader.ReadToEnd\\(\\) })",
+      "PowerShell($base = \"https://spversionarchival-e3fdgyhmaqafetb2.canadacentral-01.azurewebsites.net/api\"; try { $r = Invoke-WebRequest -Uri \"$base/sharepointfunction?keep_latest=2\" -UseBasicParsing -TimeoutSec 120; \"HTTP $\\($r.StatusCode\\)\"; $r.Content } catch { \"HTTP $\\($_.Exception.Response.StatusCode.value__\\)\"; $reader = New-Object System.IO.StreamReader\\($_.Exception.Response.GetResponseStream\\(\\)\\); $reader.ReadToEnd\\(\\) })",
+      "PowerShell($base = \"https://spversionarchival-e3fdgyhmaqafetb2.canadacentral-01.azurewebsites.net/api\"; try { $r = Invoke-WebRequest -Uri \"$base/sharepointfunction?keep_latest=2\" -UseBasicParsing -TimeoutSec 120; $r.Content } catch { \"HTTP $\\($_.Exception.Response.StatusCode.value__\\)\"; $reader = New-Object System.IO.StreamReader\\($_.Exception.Response.GetResponseStream\\(\\)\\); $reader.ReadToEnd\\(\\) })",
+      "Bash(curl -s -o /dev/null -w \"HTTP %{http_code} | %{size_download} bytes | %{content_type}\\\\n\" \"https://witty-desert-0cd71220f.7.azurestaticapps.net/\")",
+      "Bash(curl -s -I \"https://witty-desert-0cd71220f.7.azurestaticapps.net/\")",
+      "Bash(curl -s \"https://witty-desert-0cd71220f.7.azurestaticapps.net/\")",
+      "Bash(az staticwebapp *)",
+      "Bash(npx gulp *)"
+    ]
+  }
+}

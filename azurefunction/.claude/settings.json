@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(func --version)",
+      "Bash(npm list *)",
+      "Read(//c/Users/anshu/AppData/Roaming/npm/node_modules/**)",
+      "PowerShell(npm list -g azure-functions-core-tools 2>&1)",
+      "PowerShell(npm install -g azure-functions-core-tools@4 --unsafe-perm true 2>&1)"
+    ]
+  }
+}

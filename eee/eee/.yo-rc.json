@@ -1,0 +1,22 @@
+{
+  "@microsoft/generator-sharepoint": {
+    "plusBeta": false,
+    "isCreatingSolution": true,
+    "nodeVersion": "18.20.4",
+    "sdksVersions": {
+      "@microsoft/microsoft-graph-client": "3.0.2",
+      "@microsoft/teams-js": "2.12.0"
+    },
+    "version": "1.18.2",
+    "libraryName": "sp-version-archival",
+    "libraryId": "3a02a4aa-dddd-4db8-827c-5e0eae26cd0b",
+    "environment": "spo",
+    "packageManager": "npm",
+    "solutionName": "sp-version-archival",
+    "solutionShortDescription": "sp-version-archival description",
+    "skipFeatureDeployment": true,
+    "isDomainIsolated": false,
+    "componentType": "extension",
+    "extensionType": "ListViewCommandSet"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/spfx-build/spfx-serve.schema.json",
+  "port": 4321,
+  "https": true,
+  "serveConfigurations": {
+    "default": {
+      "pageUrl": "https://aaysadvisory.sharepoint.com/sites/AAYSADVISORYPRIVATELIMITED/Shared%20Documents/Forms/AllItems.aspx",
+      "customActions": {
+        "2239869f-d048-4fa6-8872-f30efa9e65ce": {
+          "location": "ClientSideExtension.ListViewCommandSet.CommandBar",
+          "properties": {
+            "azureFuncBase": "https://spversionarchival-e3fdgyhmaqafetb2.canadacentral-01.azurewebsites.net/api"
+          }
+        }
+      }
+    },
+    "versionHistoryCommandSet": {
+      "pageUrl": "https://aaysadvisory.sharepoint.com/sites/AAYSADVISORYPRIVATELIMITED/Shared%20Documents/Forms/AllItems.aspx",
+      "customActions": {
+        "2239869f-d048-4fa6-8872-f30efa9e65ce": {
+          "location": "ClientSideExtension.ListViewCommandSet.CommandBar",
+          "properties": {
+            "azureFuncBase": "https://spversionarchival-e3fdgyhmaqafetb2.canadacentral-01.azurewebsites.net/api"
+          }
+        }
+      }
+    }
+  }
+}

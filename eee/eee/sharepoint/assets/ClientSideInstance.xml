@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Elements xmlns="http://schemas.microsoft.com/sharepoint/">
+    <!-- 101 = Document Library (auto-activates the command on Shared Documents). -->
+    <ClientSideComponentInstance
+        Title="VersionHistoryCommandSet"
+        Location="ClientSideExtension.ListViewCommandSet.CommandBar"
+        ListTemplateId="101"
+        Properties="{&quot;azureFuncBase&quot;:&quot;https://spversionarchival-e3fdgyhmaqafetb2.canadacentral-01.azurewebsites.net/api&quot;}"
+        ComponentId="2239869f-d048-4fa6-8872-f30efa9e65ce" />
+    <!-- 100 = generic custom list -->
+    <ClientSideComponentInstance
+        Title="VersionHistoryCommandSet"
+        Location="ClientSideExtension.ListViewCommandSet.CommandBar"
+        ListTemplateId="100"
+        Properties="{&quot;azureFuncBase&quot;:&quot;https://spversionarchival-e3fdgyhmaqafetb2.canadacentral-01.azurewebsites.net/api&quot;}"
+        ComponentId="2239869f-d048-4fa6-8872-f30efa9e65ce" />
+</Elements>
