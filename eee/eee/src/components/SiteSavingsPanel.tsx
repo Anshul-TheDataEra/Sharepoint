@@ -6,11 +6,15 @@ import {
   SelectionMode,
   IColumn,
   DefaultButton,
+  PrimaryButton,
   Spinner,
   SpinnerSize,
   MessageBar,
   MessageBarType,
   IconButton,
+  Dialog,
+  DialogType,
+  DialogFooter,
   mergeStyles
 } from '@fluentui/react';
 
@@ -127,9 +131,24 @@ const SiteSavingsPanel: React.FC<ISiteSavingsPanelProps> = (props) => {
   const [summary, setSummary] = React.useState<ISummary | undefined>(undefined);
   const [files, setFiles] = React.useState<IFileRow[]>([]);
   const [error, setError] = React.useState<string>('');
+  const [confirmBulk, setConfirmBulk] = React.useState<boolean>(false);
+  const [bulkRunning, setBulkRunning] = React.useState<boolean>(false);
+  const [bulkResult, setBulkResult] = React.useState<string>('');
 
-  React.useEffect(() => {
+  // Schedule state
+  const [schedEnabled, setSchedEnabled] = React.useState<boolean>(false);
+  const [schedFreq, setSchedFreq] = React.useState<string>('weekly');
+  const [schedDow, setSchedDow] = React.useState<number>(0);
+  const [schedDom, setSchedDom] = React.useState<number>(1);
+  const [schedHour, setSchedHour] = React.useState<number>(2);
+  const [schedLastRun, setSchedLastRun] = React.useState<string | null>(null);
+  const [schedLastResult, setSchedLastResult] = React.useState<{files_processed:number;versions_archived:number} | null>(null);
+  const [schedSaving, setSchedSaving] = React.useState<boolean>(false);
+  const [schedMsg, setSchedMsg] = React.useState<string>('');
+
+  const loadData = React.useCallback((): void => {
     setLoading(true);
+    setError('');
     fetch(`${azureFuncBase}/sitesavings?keep_latest=2`)
       .then(r => r.json())
       .then(data => {
@@ -146,6 +165,102 @@ const SiteSavingsPanel: React.FC<ISiteSavingsPanelProps> = (props) => {
         setLoading(false);
       });
   }, [azureFuncBase]);
+
+  React.useEffect(() => { loadData(); }, [loadData]);
+
+  // Load schedule config once on mount
+  React.useEffect(() => {
+    fetch(`${azureFuncBase}/schedule`)
+      .then(r => r.json())
+      .then(data => {
+        if (data.status === 'ok') {
+          const s = data.schedule;
+          setSchedEnabled(!!s.enabled);
+          setSchedFreq(s.frequency || 'weekly');
+          setSchedDow(s.day_of_week ?? 0);
+          setSchedDom(s.day_of_month ?? 1);
+          setSchedHour(s.hour ?? 2);
+          setSchedLastRun(s.last_run || null);
+          setSchedLastResult(s.last_run_result || null);
+        }
+      })
+      .catch(() => { /* schedule config unavailable — use defaults */ });
+  }, [azureFuncBase]);
+
+  const computeNextRun = (): string => {
+    const now = new Date();
+    const candidate = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), schedHour, 0, 0));
+    if (schedFreq === 'daily') {
+      if (candidate <= now) candidate.setUTCDate(candidate.getUTCDate() + 1);
+    } else if (schedFreq === 'weekly') {
+      let daysAhead = (schedDow - candidate.getUTCDay() + 7) % 7;
+      if (daysAhead === 0 && candidate <= now) daysAhead = 7;
+      candidate.setUTCDate(candidate.getUTCDate() + daysAhead);
+    } else {
+      candidate.setUTCDate(schedDom);
+      if (candidate <= now) candidate.setUTCMonth(candidate.getUTCMonth() + 1);
+    }
+    return candidate.toUTCString().replace(' GMT', ' UTC');
+  };
+
+  const handleSaveSchedule = (): void => {
+    setSchedSaving(true);
+    setSchedMsg('');
+    fetch(`${azureFuncBase}/schedule`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        enabled: schedEnabled,
+        frequency: schedFreq,
+        day_of_week: schedDow,
+        day_of_month: schedDom,
+        hour: schedHour,
+        keep_latest: 2,
+      }),
+    })
+      .then(r => r.json())
+      .then(data => {
+        setSchedMsg(data.status === 'ok' ? 'Schedule saved.' : `Save failed: ${data.message}`);
+        setSchedSaving(false);
+      })
+      .catch(() => {
+        setSchedMsg('Failed to save schedule.');
+        setSchedSaving(false);
+      });
+  };
+
+  const DOW_LABELS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const HOUR_LABELS = Array.from({ length: 24 }, (_, i) => `${i.toString().padStart(2, '0')}:00 UTC`);
+
+  const handleBulkArchive = (): void => {
+    setConfirmBulk(false);
+    setBulkRunning(true);
+    setBulkResult('');
+    fetch(`${azureFuncBase}/sharepointfunction?keep_latest=2`)
+      .then(r => r.json())
+      .then(data => {
+        if (data.status === 'success') {
+          const results: Array<{ archived_versions: Array<unknown> }> = data.results || [];
+          const filesProcessed = results.length;
+          const versionsArchived = results.reduce(
+            (sum, f) => sum + (f.archived_versions || []).length, 0
+          );
+          setBulkResult(
+            versionsArchived > 0
+              ? `Done — ${filesProcessed} file(s) processed, ${versionsArchived} version(s) archived to cloud storage.`
+              : 'Done — all files already have 2 or fewer versions. Nothing to archive.'
+          );
+          loadData(); // refresh savings table
+        } else {
+          setBulkResult(`Archive failed: ${data.message}`);
+        }
+        setBulkRunning(false);
+      })
+      .catch(() => {
+        setBulkResult('Failed to connect to archive service.');
+        setBulkRunning(false);
+      });
+  };
 
   const usd = (n: number): string => `$${n.toFixed(4)}`;
   const usdYear = (n: number): string =>
@@ -228,6 +343,21 @@ const SiteSavingsPanel: React.FC<ISiteSavingsPanelProps> = (props) => {
       )}
 
       <div className={content}>
+        {bulkRunning && (
+          <MessageBar messageBarType={MessageBarType.info} styles={{ root: { marginBottom: 12 } }}>
+            <Spinner size={SpinnerSize.xSmall} styles={{ root: { display: 'inline-block', marginRight: 8 } }} />
+            Archiving all files — keeping 2 latest versions per file. This may take a few minutes...
+          </MessageBar>
+        )}
+        {bulkResult && !bulkRunning && (
+          <MessageBar
+            messageBarType={bulkResult.startsWith('Archive failed') || bulkResult.startsWith('Failed') ? MessageBarType.error : MessageBarType.success}
+            onDismiss={() => setBulkResult('')}
+            styles={{ root: { marginBottom: 12 } }}
+          >
+            {bulkResult}
+          </MessageBar>
+        )}
         {error && (
           <MessageBar messageBarType={MessageBarType.error} styles={{ root: { marginBottom: 12 } }}>
             {error}
@@ -256,14 +386,133 @@ const SiteSavingsPanel: React.FC<ISiteSavingsPanelProps> = (props) => {
             )}
           </>
         )}
+
+        {/* ── Auto-Archive Schedule ───────────────────────────────── */}
+        <div style={{
+          marginTop: 24, borderTop: '1px solid #e1e8ee', paddingTop: 16
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+            <span style={{ fontWeight: 700, fontSize: 13, color: '#0b5394', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Auto-Archive Schedule
+            </span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={schedEnabled}
+                onChange={e => setSchedEnabled(e.target.checked)}
+                style={{ width: 16, height: 16, accentColor: '#0b5394', cursor: 'pointer' }}
+              />
+              {schedEnabled ? 'Enabled' : 'Disabled'}
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', opacity: schedEnabled ? 1 : 0.4, pointerEvents: schedEnabled ? 'auto' : 'none' }}>
+            <label style={{ fontSize: 12, color: '#6b7785', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              FREQUENCY
+              <select value={schedFreq} onChange={e => setSchedFreq(e.target.value)}
+                style={{ padding: '5px 8px', borderRadius: 4, border: '1px solid #c8d6e5', fontSize: 13, color: '#1b2a3b' }}>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+              </select>
+            </label>
+
+            {schedFreq === 'weekly' && (
+              <label style={{ fontSize: 12, color: '#6b7785', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                RUN ON
+                <select value={schedDow} onChange={e => setSchedDow(Number(e.target.value))}
+                  style={{ padding: '5px 8px', borderRadius: 4, border: '1px solid #c8d6e5', fontSize: 13, color: '#1b2a3b' }}>
+                  {DOW_LABELS.map((d, i) => <option key={i} value={i}>{d}</option>)}
+                </select>
+              </label>
+            )}
+
+            {schedFreq === 'monthly' && (
+              <label style={{ fontSize: 12, color: '#6b7785', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                DAY OF MONTH
+                <select value={schedDom} onChange={e => setSchedDom(Number(e.target.value))}
+                  style={{ padding: '5px 8px', borderRadius: 4, border: '1px solid #c8d6e5', fontSize: 13, color: '#1b2a3b' }}>
+                  {Array.from({ length: 28 }, (_, i) => i + 1).map(d => <option key={d} value={d}>{d}</option>)}
+                </select>
+              </label>
+            )}
+
+            <label style={{ fontSize: 12, color: '#6b7785', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              AT (UTC)
+              <select value={schedHour} onChange={e => setSchedHour(Number(e.target.value))}
+                style={{ padding: '5px 8px', borderRadius: 4, border: '1px solid #c8d6e5', fontSize: 13, color: '#1b2a3b' }}>
+                {HOUR_LABELS.map((h, i) => <option key={i} value={i}>{h}</option>)}
+              </select>
+            </label>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: 12, color: '#6b7785', textTransform: 'uppercase', letterSpacing: '0.05em' }}>NEXT RUN</span>
+              <span style={{ fontSize: 13, color: '#1b2a3b', fontWeight: 500 }}>{computeNextRun()}</span>
+            </div>
+          </div>
+
+          {schedLastRun && (
+            <p style={{ marginTop: 10, fontSize: 12, color: '#6b7785' }}>
+              Last run: <strong>{new Date(schedLastRun).toUTCString().replace(' GMT', ' UTC')}</strong>
+              {schedLastResult && ` — ${schedLastResult.files_processed} file(s), ${schedLastResult.versions_archived} version(s) archived`}
+            </p>
+          )}
+
+          <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <PrimaryButton
+              text={schedSaving ? 'Saving...' : 'Save Schedule'}
+              iconProps={{ iconName: 'Save' }}
+              disabled={schedSaving}
+              onClick={handleSaveSchedule}
+              styles={{ root: { borderRadius: 6, background: '#0b5394' }, rootHovered: { background: '#0a4577' } }}
+            />
+            {schedMsg && (
+              <span style={{ fontSize: 12, color: schedMsg.startsWith('Schedule saved') ? '#0b6a0b' : '#a4262c', fontWeight: 500 }}>
+                {schedMsg}
+              </span>
+            )}
+          </div>
+        </div>
       </div>
 
       <div className={footer}>
         <span className={ratesNote}>
           {summary && `Rates: SP $${summary.sp_rate_per_gb_month}/GB/mo · ADLS Cool $${summary.adls_rate_per_gb_month}/GB/mo (May 2026)`}
         </span>
-        <DefaultButton text="Close" onClick={props.onDismiss} styles={{ root: { borderRadius: 6 } }} />
+        <div style={{ display: 'flex', gap: 10 }}>
+          <PrimaryButton
+            text={bulkRunning ? 'Archiving...' : 'Archive All Files (keep 2)'}
+            iconProps={{ iconName: 'Archive' }}
+            disabled={bulkRunning || loading}
+            title="Archive older versions across all files in this library, keeping the 2 latest per file"
+            onClick={() => setConfirmBulk(true)}
+            styles={{
+              root: { borderRadius: 6, background: '#a16207', border: 'none' },
+              rootHovered: { background: '#854d0e', border: 'none' }
+            }}
+          />
+          <DefaultButton text="Close" onClick={props.onDismiss} styles={{ root: { borderRadius: 6 } }} />
+        </div>
       </div>
+
+      <Dialog
+        hidden={!confirmBulk}
+        onDismiss={() => setConfirmBulk(false)}
+        dialogContentProps={{
+          type: DialogType.normal,
+          title: 'Archive all files — keep 2 versions?',
+          subText: `This will scan every file in the "${props.siteName}" Documents library, keep the 2 latest versions in SharePoint, and move all older versions to cloud storage (ADLS). Archived versions remain viewable and restorable. This cannot be undone in bulk — continue?`
+        }}
+      >
+        <DialogFooter>
+          <PrimaryButton
+            text="Yes, Archive All"
+            onClick={handleBulkArchive}
+            styles={{ root: { background: '#a16207' }, rootHovered: { background: '#854d0e' } }}
+          />
+          <DefaultButton text="Cancel" onClick={() => setConfirmBulk(false)} />
+        </DialogFooter>
+      </Dialog>
     </Modal>
   );
 };

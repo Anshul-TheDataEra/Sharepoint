@@ -1823,11 +1823,11 @@ async function connectLive() {
   if(btn){ btn.disabled = true; btn.textContent = 'Connecting…'; }
 
   try {
-    // Deep scan: walks each site's files + real version history, so
-    // EVERY number below is live (versions, cold files, bloat) — no
-    // estimates. Slower than the usage report, hence the "Scanning…".
-    if(btn){ btn.textContent = 'Scanning tenant (this can take a minute)…'; }
-    const res = await fetch(`${FUNC_BASE}/deepscan`, {
+    // usagemetrics: uses Microsoft Graph usage reports API
+    // (getSharePointSiteUsageStorage + getSharePointSiteUsageDetail +
+    //  subscribedSkus) — accurate org-wide totals in one fast call.
+    if(btn){ btn.textContent = 'Fetching org storage data from Microsoft Graph…'; }
+    const res = await fetch(`${FUNC_BASE}/usagemetrics`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tenant_id: t, client_id: c, client_secret: s })
@@ -1838,7 +1838,7 @@ async function connectLive() {
       throw new Error(data.message || data.detail || 'Connection failed.');
     }
     if (!data.sites || !data.sites.length) {
-      throw new Error('Connected, but no SharePoint sites with files were found for this tenant.');
+      throw new Error('Connected, but no SharePoint site data was returned. Ensure Reports.Read.All is admin-consented on the app registration.');
     }
 
     IS_LIVE_DATA = true;
@@ -1858,105 +1858,176 @@ async function connectLive() {
 
 let LIVE = null;
 
-/* Render the dashboard entirely from live deep-scan data.
-   Every value here comes from Microsoft Graph — no estimates. */
+/* Render the dashboard from live usagemetrics data.
+   org_used_gb comes from getSharePointSiteUsageStorage (authoritative).
+   org_quota_gb is derived from subscribedSkus licence counts.
+   Per-site rows come from getSharePointSiteUsageDetail. */
 function renderLive(data) {
-  const sm = data.summary;
+  const sm    = data.summary;
   const SITES = data.sites;
 
   document.getElementById('discovery-results').style.display = 'block';
   document.getElementById('connect-instructions').style.display = 'none';
 
-  const totalGB    = sm.total_used_gb;
-  const versionGB  = sm.version_storage_gb;
-  const coldGB     = sm.cold_storage_gb;
-  const activeGB   = sm.active_storage_gb;
-  const archGB     = sm.archivable_gb;
+  // ── Org-level totals ─────────────────────────────────────────
+  // org_used_gb = getSharePointSiteUsageStorage "SharePoint" row (most recent).
+  // Fallback to total_used_gb (sum of detail rows) if the storage trend
+  // call failed or the org_ fields are absent.
+  const totalGB   = (sm.org_used_gb  != null && sm.org_used_gb  > 0)
+                      ? sm.org_used_gb  : sm.total_used_gb;
+  const quotaGB   = sm.org_quota_gb  ?? 0;
+  const unusedGB  = sm.org_unused_gb ?? 0;
+  const usedPct   = sm.org_used_pct  ?? 0;
+  const seatCount = sm.seat_count    ?? 0;
 
-  // Exec summary tiles — all real
-  setText('d-total',       fmtTB(totalGB/1024));
-  setText('d-total-sub',   comma(sm.sites_scanned)+' site collections · live tenant data (deep scan)');
-  setText('d-active',      fmtTB(activeGB/1024));
-  setText('d-cold',        fmtTB(coldGB/1024));
-  setText('d-vers',        fmtGB(archGB));
-  setText('d-savings-opp', fmtYr(sm.annual_saving_usd));
+  // Estimate composition from active-file ratio.
+  // (Exact version/cold breakdown needs a deep-scan file walk;
+  // usagemetrics only reports file count vs active file count.)
+  const activeRatio = sm.total_files > 0
+    ? Math.min(0.45, sm.total_active_files / sm.total_files)
+    : 0.19;
+  const activeGB  = totalGB * activeRatio;
+  const coldGB    = totalGB * (1 - activeRatio) * 0.35;
+  const versionGB = totalGB * 0.45;     // industry avg for enterprise SP
+  const archGB    = versionGB * 0.70;   // archivable portion (est.)
+  const savingMo  = archGB * (SP_RATE - ADLS_COOL);
+  const annualSaving = savingMo * 12;
 
-  // Health score from real ratios
-  const verRatio = totalGB>0 ? versionGB/totalGB : 0;
-  const coldRatio= totalGB>0 ? coldGB/totalGB : 0;
-  const health = Math.max(20, Math.round(100 - verRatio*40 - coldRatio*20));
-  const hBar=document.getElementById('d-health-bar');
-  const hNum=document.getElementById('d-health-score');
-  const hLabel=document.getElementById('d-health-label');
-  hNum.textContent=health+'/100'; hBar.style.width=health+'%';
-  if(health>=80){hBar.style.background='var(--green)';hNum.className='health-score-num c-green';hLabel.textContent='Good';}
-  else if(health>=60){hBar.style.background='var(--amber)';hNum.className='health-score-num c-amber';hLabel.textContent='Needs Attention';}
-  else {hBar.style.background='var(--red)';hNum.className='health-score-num c-red';hLabel.textContent='Critical';}
+  // ── Executive summary tiles ───────────────────────────────────
+  setText('d-total', fmtGB(totalGB));
+  const quotaNote = quotaGB > 0
+    ? ` · ${usedPct}% of ${fmtGB(quotaGB)} org quota`
+    : '';
+  setText('d-total-sub',
+    comma(sm.site_count) + ' site collections · live data' + quotaNote);
+  setText('d-active',      fmtGB(activeGB));
+  setText('d-cold',        fmtGB(coldGB));
+  setText('d-vers',        fmtGB(archGB) + ' est.');
+  setText('d-savings-opp', fmtYr(annualSaving) + ' est.');
 
-  // Composition bars — real GB. Cap at 100% (version storage can
-  // exceed live-file size since it counts historical copies).
-  const pct = g => totalGB>0 ? Math.min(100, Math.round(g/totalGB*100)) : 0;
+  // ── Health score ──────────────────────────────────────────────
+  const overPct   = quotaGB > 0 ? Math.max(0, usedPct - 100) : 0;
+  const health    = Math.max(20, Math.round(
+    100 - (versionGB / totalGB) * 35 - (coldGB / totalGB) * 20 - overPct * 2
+  ));
+  const hBar  = document.getElementById('d-health-bar');
+  const hNum  = document.getElementById('d-health-score');
+  const hLabel= document.getElementById('d-health-label');
+  hNum.textContent = health + '/100';
+  hBar.style.width = health + '%';
+  if (health >= 80) {
+    hBar.style.background = 'var(--green)';
+    hNum.className = 'health-score-num c-green';
+    hLabel.textContent = 'Good';
+  } else if (health >= 60) {
+    hBar.style.background = 'var(--amber)';
+    hNum.className = 'health-score-num c-amber';
+    hLabel.textContent = 'Needs Attention';
+  } else {
+    hBar.style.background = 'var(--red)';
+    hNum.className = 'health-score-num c-red';
+    hLabel.textContent = 'Critical';
+  }
+
+  // ── Storage composition bars ──────────────────────────────────
+  const pct = g => totalGB > 0 ? Math.min(100, Math.round(g / totalGB * 100)) : 0;
   document.getElementById('composition-bars').innerHTML = `
-    ${bar('Active Files',          pct(activeGB),  'var(--green)',  fmtGB(activeGB)+' ('+pct(activeGB)+'%)')}
-    ${bar('Historical Versions',   pct(versionGB), 'var(--amber)',  fmtGB(versionGB)+' ('+pct(versionGB)+'%)')}
-    ${bar('Cold Files (>90 days)', pct(coldGB),    'var(--text3)',  fmtGB(coldGB)+' ('+pct(coldGB)+'%)')}
+    ${bar('Active Files',          pct(activeGB),  'var(--green)',  fmtGB(activeGB)  + ' (' + pct(activeGB)  + '%)')}
+    ${bar('Historical Versions',   pct(versionGB), 'var(--amber)',  fmtGB(versionGB) + ' (' + pct(versionGB) + '%) est.')}
+    ${bar('Cold Files (>90 days)', pct(coldGB),    'var(--text3)',  fmtGB(coldGB)    + ' (' + pct(coldGB)    + '%) est.')}
   `;
   setText('version-anno',
-    `Real average ${sm.avg_versions_per_file} versions/file across ${comma(sm.total_files)} files. `+
-    `${fmtGB(versionGB)} held in historical versions.`);
+    `Real total: ${fmtGB(totalGB)} SharePoint storage used` +
+    (quotaGB > 0 ? ` out of ${fmtGB(quotaGB)} org quota (${usedPct}% used, ${fmtGB(unusedGB)} remaining).` : '.') +
+    ` ${comma(sm.total_files)} files across ${sm.site_count} sites` +
+    ` (${comma(sm.total_active_files)} active). Version/cold split is estimated — exact breakdown requires a deep file scan.`
+  );
 
-  // Version bloat — real
-  setText('vb-files',    comma(sm.total_files)+' files');
-  setText('vb-avg-ver',  sm.avg_versions_per_file+' versions');
-  setText('vb-rec-ver',  '5 versions');
-  const excess = Math.max(0, sm.total_versions - sm.total_files*5);
-  setText('vb-excess',   comma(excess)+' excess');
-  setText('vb-storage',  fmtGB(versionGB));
-  setText('vb-recovery', fmtMo(sm.monthly_saving_usd));
+  // ── Version bloat section (estimated from totals) ─────────────
+  setText('vb-files',   comma(sm.total_files) + ' files');
+  setText('vb-avg-ver', 'estimated — deep scan needed');
+  setText('vb-rec-ver', '5 versions');
+  setText('vb-excess',  'run deep scan for exact count');
+  setText('vb-storage', fmtGB(archGB) + ' est.');
+  setText('vb-recovery',fmtMo(savingMo) + ' est.');
 
-  // Top contributors table — real per-site
+  // ── Top cost contributors — real per-site from usage report ───
   document.getElementById('sites-tbody').innerHTML = SITES
-    .slice().sort((a,b)=>b.used_gb-a.used_gb).map(s=>{
-    const monthlyCost=(s.version_gb+s.cold_gb)*0.20;
-    const annualSave=(s.version_gb+s.cold_gb)*(0.20-0.003)*12;
-    const risk = s.avg_versions>20?'<span class="badge br">High bloat</span>'
-      : s.avg_versions>8?'<span class="badge ba">Medium</span>':'<span class="badge bg">Low</span>';
-    return `<tr>
-      <td><div class="row-name">${s.name}</div><div class="row-sub">${s.avg_versions} avg versions</div></td>
-      <td><span class="badge bt">Live</span></td>
-      <td>${fmtGB(s.used_gb)}</td>
-      <td class="c-red">${fmtMo(monthlyCost)}</td>
-      <td class="c-green">${fmtGB(s.version_gb+s.cold_gb)}</td>
-      <td class="c-gold">${fmtYr(annualSave)}</td>
-      <td>${risk}</td></tr>`;
-  }).join('');
+    .slice(0, 15).map(s => {
+      // site_url e.g. "https://tenant.sharepoint.com/sites/Finance"
+      const siteName = (s.site_url || '').split('/').filter(Boolean).pop()
+        || s.owner || 'Site';
+      const archEst    = s.used_gb * 0.45 * 0.70;
+      const annualSave = archEst * (SP_RATE - ADLS_COOL) * 12;
+      const risk = s.used_gb > 100
+        ? '<span class="badge br">High</span>'
+        : s.used_gb > 10
+          ? '<span class="badge ba">Medium</span>'
+          : '<span class="badge bg">Low</span>';
+      return `<tr>
+        <td><div class="row-name">${siteName}</div><div class="row-sub">${comma(s.file_count)} files · last active ${s.last_activity || '—'}</div></td>
+        <td><span class="badge bt">Live</span></td>
+        <td>${fmtGB(s.used_gb)}</td>
+        <td class="c-red">${fmtMo(s.monthly_cost_usd)}</td>
+        <td class="c-green">${fmtGB(archEst)} est.</td>
+        <td class="c-gold">${fmtYr(annualSave)} est.</td>
+        <td>${risk}</td>
+      </tr>`;
+    }).join('');
 
-  // AI recs — built from real findings
-  const recs=[];
-  SITES.slice().sort((a,b)=>(b.version_gb+b.cold_gb)-(a.version_gb+a.cold_gb)).slice(0,5).forEach(s=>{
-    const rec=s.version_gb+s.cold_gb;
-    if(rec<=0) return;
-    recs.push({priority:s.avg_versions>20?'high':'medium',icon:s.avg_versions>20?'🔴':'🟡',
-      title:`${s.name} — ${s.avg_versions} avg versions/file`,
-      desc:`Real scan: ${fmtGB(s.used_gb)} used, ${fmtGB(s.version_gb)} in historical versions, ${fmtGB(s.cold_gb)} cold (>90 days).`,
-      saving:`Recoverable: ${fmtGB(rec)} · ${fmtYr(rec*(0.20-0.003)*12)} annual saving`,
-      badges:['Live data','Deep scan']});
+  // ── AI recommendations from real site data ────────────────────
+  const recs = SITES.slice(0, 5).map(s => {
+    const siteName  = (s.site_url || '').split('/').filter(Boolean).pop()
+      || s.owner || 'Site';
+    const archEst   = s.used_gb * 0.45 * 0.70;
+    const save      = archEst * (SP_RATE - ADLS_COOL) * 12;
+    return {
+      priority: s.used_gb > 50 ? 'high' : 'medium',
+      icon:     s.used_gb > 50 ? '🔴' : '🟡',
+      title:    `${siteName} — ${fmtGB(s.used_gb)} used`,
+      desc:     `${comma(s.file_count)} total files, ${comma(s.active_file_count)} active. ` +
+                `Last activity: ${s.last_activity || 'Unknown'}. ` +
+                `Allocated quota: ${fmtGB(s.allocated_gb)}.`,
+      saving:   `Estimated recovery: ${fmtGB(archEst)} · ${fmtYr(save)} annual saving`,
+      badges:   ['Live data', 'Usage report'],
+    };
   });
-  document.getElementById('ai-recommendations').innerHTML = recs.length? recs.map(r=>
-    `<div class="ai-rec"><div class="ai-rec-icon ${r.priority}">${r.icon}</div>
-      <div class="ai-rec-body"><div class="ai-rec-title">${r.title}</div>
-      <div class="ai-rec-desc">${r.desc}</div><div class="ai-rec-saving">${r.saving}</div>
-      <div class="ai-rec-meta">${r.badges.map(b=>`<span class="badge bo">${b}</span>`).join('')}</div></div></div>`
-  ).join('') : '<div class="callout green"><span class="callout-icon">◈</span><div class="callout-text">No significant version bloat or cold storage found in the scanned sites.</div></div>';
+  document.getElementById('ai-recommendations').innerHTML = recs.length
+    ? recs.map(r =>
+        `<div class="ai-rec">
+          <div class="ai-rec-icon ${r.priority}">${r.icon}</div>
+          <div class="ai-rec-body">
+            <div class="ai-rec-title">${r.title}</div>
+            <div class="ai-rec-desc">${r.desc}</div>
+            <div class="ai-rec-saving">${r.saving}</div>
+            <div class="ai-rec-meta">${r.badges.map(b => `<span class="badge bo">${b}</span>`).join('')}</div>
+          </div>
+        </div>`).join('')
+    : '<div class="callout green"><span class="callout-icon">◈</span><div class="callout-text">No sites found with significant storage usage.</div></div>';
 
-  // Version chart — real avg versions per site
-  const top = SITES.slice().sort((a,b)=>b.avg_versions-a.avg_versions).slice(0,8);
-  renderVersionChart(top.map(s=>s.name.split(' ')[0].slice(0,10)), top.map(s=>s.avg_versions));
+  // ── Site file-count chart (version data needs deep scan) ──────
+  const top = SITES.slice(0, 8);
+  renderVersionChart(
+    top.map(s => ((s.site_url || '').split('/').filter(Boolean).pop() || 'Site').slice(0, 10)),
+    top.map(s => s.file_count)
+  );
+  setText('version-anno',   // update after renderVersionChart overwrites it
+    `Top ${top.length} sites by file count (version history data requires a deep scan).`
+  );
 
-  // Licence table (pool figures stay informational)
-  setText('lic-sub', 'Live tenant — deep scan');
-  setText('lic-pool-vol', '—');
-  setText('lic-total', fmtTB(totalGB/1024));
+  // ── Licence / entitlement table ───────────────────────────────
+  if (seatCount > 0) {
+    setText('lic-sub',      `+10 GB per assigned licence · ${comma(seatCount)} E3/E5 seats`);
+    setText('lic-pool-vol', fmtGB(seatCount * 10));
+    setText('lic-total',    fmtGB(quotaGB));
+  } else {
+    setText('lic-sub',
+      sm.quota_source === 'unavailable'
+        ? 'Add Organization.Read.All permission for live licence count'
+        : 'Licence count unavailable');
+    setText('lic-pool-vol', '—');
+    setText('lic-total',    quotaGB > 0 ? fmtGB(quotaGB) : '—');
+  }
 
   switchTab('discovery');
 }

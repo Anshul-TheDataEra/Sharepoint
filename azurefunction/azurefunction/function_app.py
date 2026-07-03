@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import requests
+import datetime
 
 from azure.identity import ClientSecretCredential
 from azure.storage.filedatalake import DataLakeServiceClient
@@ -214,6 +215,200 @@ def download_bytes(url):
         return response.content
 
     return None
+
+
+# =========================
+# SCHEDULE CONFIG HELPERS
+# Stored as schedule/config.json in the ADLS file system.
+# =========================
+_SCHEDULE_PATH = "schedule/config.json"
+
+_SCHEDULE_DEFAULT = {
+    "enabled": False,
+    "frequency": "weekly",   # "daily" | "weekly" | "monthly"
+    "day_of_week": 0,        # 0=Mon … 6=Sun  (used when frequency=weekly)
+    "day_of_month": 1,       # 1-28           (used when frequency=monthly)
+    "hour": 2,               # 0-23 UTC
+    "keep_latest": 2,
+    "last_run": None,
+    "last_run_result": None,
+}
+
+
+def _read_schedule() -> dict:
+    try:
+        svc = DataLakeServiceClient.from_connection_string(ADLS_CONN_STRING)
+        fc = svc.get_file_system_client(FILE_SYSTEM).get_file_client(_SCHEDULE_PATH)
+        return json.loads(fc.download_file().readall())
+    except Exception:
+        return dict(_SCHEDULE_DEFAULT)
+
+
+def _write_schedule(cfg: dict) -> None:
+    svc = DataLakeServiceClient.from_connection_string(ADLS_CONN_STRING)
+    fsc = svc.get_file_system_client(FILE_SYSTEM)
+    try:
+        fsc.get_directory_client("schedule").create_directory()
+    except Exception:
+        pass
+    fc = fsc.get_file_client(_SCHEDULE_PATH)
+    fc.upload_data(json.dumps(cfg, indent=2).encode("utf-8"), overwrite=True)
+
+
+def _is_archive_due(cfg: dict, now: datetime.datetime) -> bool:
+    """Return True if the schedule is enabled and it is time to run."""
+    if not cfg.get("enabled"):
+        return False
+    if now.hour != cfg.get("hour", 2):
+        return False
+
+    freq = cfg.get("frequency", "weekly")
+    if freq == "daily":
+        return True
+    if freq == "weekly":
+        return now.weekday() == cfg.get("day_of_week", 0)
+    if freq == "monthly":
+        return now.day == cfg.get("day_of_month", 1)
+    return False
+
+
+def _run_archival(keep_latest: int = 2) -> dict:
+    """Run the full-library archival and return a result summary."""
+    files = list_files()
+    results = []
+    for file in files:
+        if "file" not in file:
+            continue
+        file_id   = file["id"]
+        file_name = file["name"]
+        versions          = get_versions(file_id)
+        versions_to_keep  = versions[:keep_latest]
+        versions_to_archive = versions[keep_latest:]
+        file_result = {
+            "file_name": file_name,
+            "kept_versions": [v["id"] for v in versions_to_keep],
+            "archived_versions": [],
+        }
+        for version in versions_to_archive:
+            version_id = version["id"]
+            version_url = (
+                f"https://graph.microsoft.com/v1.0/sites/"
+                f"{get_site_id()}/drive/items/"
+                f"{file_id}/versions/{version_id}/content"
+            )
+            version_data = download_bytes(version_url)
+            if not version_data:
+                file_result["archived_versions"].append(
+                    {"version_id": version_id, "status": "download_failed"}
+                )
+                continue
+            safe_version = version_id.replace(".", "_")
+            adls_path = upload_to_adls(
+                "versions", f"{safe_version}_{file_name}", version_data
+            )
+            delete_url = (
+                f"https://graph.microsoft.com/v1.0/sites/"
+                f"{get_site_id()}/drive/items/"
+                f"{file_id}/versions/{version_id}"
+            )
+            del_resp = requests.delete(delete_url, headers=get_headers())
+            file_result["archived_versions"].append({
+                "version_id": version_id,
+                "status": "archived",
+                "adls_path": adls_path,
+                "size": len(version_data),
+                "deleted_from_sharepoint": del_resp.status_code in (200, 204),
+            })
+        results.append(file_result)
+
+    total_archived = sum(len(r["archived_versions"]) for r in results)
+    return {
+        "files_processed": len(results),
+        "versions_archived": total_archived,
+        "results": results,
+    }
+
+
+# =========================
+# SCHEDULE CONFIG ENDPOINT
+# GET  /api/schedule  — return current schedule config
+# POST /api/schedule  — save new schedule config
+# =========================
+@app.route(route="schedule", methods=["GET", "POST", "OPTIONS"])
+def schedule_endpoint(req: func.HttpRequest) -> func.HttpResponse:
+    cors = {"Access-Control-Allow-Origin": "*"}
+
+    if req.method == "OPTIONS":
+        return func.HttpResponse("", status_code=204, headers={
+            **cors,
+            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+        })
+
+    try:
+        if req.method == "POST":
+            body = req.get_json()
+            cfg = _read_schedule()
+            allowed = {"enabled", "frequency", "day_of_week",
+                       "day_of_month", "hour", "keep_latest"}
+            for k in allowed:
+                if k in body:
+                    cfg[k] = body[k]
+            _write_schedule(cfg)
+            return func.HttpResponse(
+                json.dumps({"status": "ok", "schedule": cfg}),
+                mimetype="application/json", status_code=200, headers=cors
+            )
+        else:
+            cfg = _read_schedule()
+            return func.HttpResponse(
+                json.dumps({"status": "ok", "schedule": cfg}),
+                mimetype="application/json", status_code=200, headers=cors
+            )
+    except Exception as e:
+        logging.exception("schedule_endpoint failed")
+        return func.HttpResponse(
+            json.dumps({"status": "error", "message": str(e)}),
+            mimetype="application/json", status_code=500, headers=cors
+        )
+
+
+# =========================
+# SCHEDULED ARCHIVE TIMER
+# Runs at the top of every hour (UTC).
+# Checks the stored schedule config and runs
+# archival only when frequency + day + hour match.
+# =========================
+@app.timer_trigger(
+    schedule="0 0 * * * *",   # every hour at :00
+    arg_name="timer",
+    run_on_startup=False,
+)
+def scheduled_archive(timer: func.TimerRequest) -> None:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    logging.info(f"scheduled_archive tick — {now.isoformat()}")
+    try:
+        cfg = _read_schedule()
+        if not _is_archive_due(cfg, now):
+            logging.info("Schedule not due — skipping.")
+            return
+
+        logging.info("Schedule due — starting archival.")
+        result = _run_archival(keep_latest=cfg.get("keep_latest", 2))
+
+        cfg["last_run"] = now.isoformat()
+        cfg["last_run_result"] = {
+            "files_processed": result["files_processed"],
+            "versions_archived": result["versions_archived"],
+        }
+        _write_schedule(cfg)
+        logging.info(
+            f"Scheduled archival complete — "
+            f"{result['files_processed']} files, "
+            f"{result['versions_archived']} versions archived."
+        )
+    except Exception:
+        logging.exception("scheduled_archive failed")
 
 
 # =========================
@@ -504,9 +699,22 @@ def usagemetrics(req: func.HttpRequest) -> func.HttpResponse:
 
             used_gb = used_bytes / (1024 ** 3)
 
+            raw_url = col("Site URL", "Owner Principal Name")
+            raw_owner = col("Owner Display Name", "Owner Principal Name")
+
+            # When the M365 tenant has "Conceal names in reports" enabled,
+            # Graph returns 32-char hex hashes instead of real URLs/names.
+            # Detect and label them so the frontend can display a clean note.
+            import re as _re
+            _is_hash = bool(_re.fullmatch(r"[0-9A-F]{32}", raw_url.upper()))
+            site_url   = "" if _is_hash else raw_url
+            owner_name = "Anonymised (enable report display names in M365 Admin)" \
+                         if _is_hash else raw_owner
+
             sites.append({
-                "site_url": col("Site URL", "Owner Principal Name"),
-                "owner": col("Owner Display Name", "Owner Principal Name"),
+                "site_url": site_url,
+                "owner": owner_name,
+                "anonymised": _is_hash,
                 "used_bytes": used_bytes,
                 "used_gb": round(used_gb, 2),
                 "used_mb": round(used_bytes / (1024 * 1024), 2),
@@ -524,16 +732,100 @@ def usagemetrics(req: func.HttpRequest) -> func.HttpResponse:
 
         total_gb = total_bytes / (1024 ** 3)
 
+        # ── Org-level storage from the dedicated storage trend report ──────
+        # getSharePointSiteUsageStorage returns one row per day per Site Type
+        # ("SharePoint" / "OneDrive" / "All").  We pick the "SharePoint" rows
+        # and keep the highest Storage Used (Byte) value, which corresponds to
+        # the most recent report date within the period.
+        org_sp_used_bytes = 0
+        try:
+            storage_url = (
+                f"https://graph.microsoft.com/v1.0/reports/"
+                f"getSharePointSiteUsageStorage(period='{period}')"
+            )
+            storage_resp = requests.get(storage_url, headers=req_headers)
+            storage_resp.raise_for_status()
+            storage_text = storage_resp.content.decode("utf-8-sig")
+            storage_reader = csv.DictReader(io.StringIO(storage_text))
+            for srow in storage_reader:
+                site_type = (srow.get("Site Type") or "").strip().lower()
+                if site_type != "sharepoint":
+                    continue
+                used = int(srow.get("Storage Used (Byte)") or 0)
+                if used > org_sp_used_bytes:
+                    org_sp_used_bytes = used
+        except Exception as e:
+            logging.warning(
+                f"getSharePointSiteUsageStorage failed ({e}); "
+                "falling back to per-site sum."
+            )
+            org_sp_used_bytes = total_bytes
+
+        # If the storage trend report returned 0 for the SharePoint site type
+        # (can happen when the report hasn't refreshed yet, or when the tenant
+        # has report anonymisation enabled and the row is suppressed), fall back
+        # to the sum of per-site bytes from the detail report.
+        if org_sp_used_bytes == 0:
+            logging.warning(
+                "getSharePointSiteUsageStorage returned 0 for 'sharepoint' "
+                "site type — falling back to per-site detail sum."
+            )
+            org_sp_used_bytes = total_bytes
+
+        org_sp_used_gb = org_sp_used_bytes / (1024 ** 3)
+
+        # ── Tenant quota from licensed seats ──────────────────────────────
+        # Microsoft's published formula: 1 TB base + 10 GB × (E3/E5 seats).
+        # subscribedSkus requires Organization.Read.All or Directory.Read.All.
+        # The call is best-effort — if the permission is missing the quota
+        # field is omitted and the frontend shows a graceful "—".
+        POOL_SKUS = {"ENTERPRISEPACK", "ENTERPRISEPREMIUM", "SPE_E3", "SPE_E5"}
+        seat_count = 0
+        quota_source = "formula"
+        try:
+            skus_resp = requests.get(
+                "https://graph.microsoft.com/v1.0/subscribedSkus",
+                headers=req_headers
+            )
+            if skus_resp.status_code == 200:
+                for sku in skus_resp.json().get("value", []):
+                    if sku.get("skuPartNumber") in POOL_SKUS:
+                        seat_count += sku.get("consumedUnits", 0)
+            else:
+                quota_source = "unavailable"
+                logging.warning(
+                    f"subscribedSkus returned {skus_resp.status_code}. "
+                    "Add Organization.Read.All to the app registration for quota data."
+                )
+        except Exception as e:
+            quota_source = "unavailable"
+            logging.warning(f"subscribedSkus failed: {e}")
+
+        org_quota_gb  = 1024 + seat_count * 10   # 1 TB base + 10 GB/seat
+        org_unused_gb = max(0.0, org_quota_gb - org_sp_used_gb)
+        org_used_pct  = (
+            round(org_sp_used_gb / org_quota_gb * 100, 1)
+            if org_quota_gb > 0 else 0.0
+        )
+
         summary = {
             "period": period,
             "site_count": len(sites),
-            "total_used_gb": round(total_gb, 2),
-            "total_used_tb": round(total_gb / 1024, 3),
-            "total_files": total_files,
-            "total_active_files": total_active_files,
-            "total_monthly_cost_usd": round(total_gb * SP_RATE, 2),
-            "total_yearly_cost_usd": round(total_gb * SP_RATE * 12, 2),
-            "sp_rate_per_gb_month": SP_RATE,
+            # Authoritative org-wide totals (getSharePointSiteUsageStorage)
+            "org_used_gb":   round(org_sp_used_gb, 2),
+            "org_quota_gb":  round(org_quota_gb, 2),
+            "org_unused_gb": round(org_unused_gb, 2),
+            "org_used_pct":  org_used_pct,
+            "seat_count":    seat_count,
+            "quota_source":  quota_source,
+            # Per-site sum cross-check (should match org_used_gb closely)
+            "total_used_gb":       round(total_gb, 2),
+            "total_used_tb":       round(total_gb / 1024, 3),
+            "total_files":         total_files,
+            "total_active_files":  total_active_files,
+            "total_monthly_cost_usd": round(org_sp_used_gb * SP_RATE, 2),
+            "total_yearly_cost_usd":  round(org_sp_used_gb * SP_RATE * 12, 2),
+            "sp_rate_per_gb_month":   SP_RATE,
         }
 
         return func.HttpResponse(
