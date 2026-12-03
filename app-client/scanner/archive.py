@@ -38,6 +38,9 @@ ADLS_CONN = os.environ.get("ADLS_CONN_STRING", "")
 KEEP_VERSIONS = int(os.environ.get("KEEP_VERSIONS", "1"))   # keep newest N live
 # how many version downloads/uploads to run at once (throttle-safe, like the scanner)
 ARCHIVE_WORKERS = int(os.environ.get("ARCHIVE_WORKERS", "8"))
+# running count of how many times we backed off on throttling (429/503). A
+# background site-archival reads this to show "waiting on throttling…" in the UI.
+THROTTLE_WAITS = 0
 
 # state machine — same sequence as the proven engine, never skip a step
 STATE_SEQUENCE = ["Pending", "Copied", "VersionsCopied", "Verified",
@@ -216,6 +219,8 @@ def _delete_version(drive_id, item_id, version_id):
         if r.status_code in (429, 503, 509):
             # honour Retry-After if present, else back off
             wait = int(r.headers.get("Retry-After", 0)) or (2 ** attempt)
+            global THROTTLE_WAITS
+            THROTTLE_WAITS += 1          # let a caller show "waiting on throttling"
             time.sleep(min(wait, 30))
             continue
         return False, f"v{version_id}: http {r.status_code} {(r.text or '')[:120]}"

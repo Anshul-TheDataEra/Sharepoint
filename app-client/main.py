@@ -66,6 +66,29 @@ _scan = {
     "error": None,
 }
 
+# Background site-level archival job state. One job per instance. The job runs
+# in its own single-thread executor so it never competes with a scan, and the
+# driver loops EVERY file on the site (no cap), reflecting each on the dashboard
+# as it goes. 429/503 throttling is retried inside archive.py (wait + retry), so
+# "no miss" is honoured — a file is only marked failed after retries are
+# exhausted. The job can be stopped gracefully via _arch_job["stop"].
+_arch_job = {
+    "state": "idle",        # idle | running | stopping | done | error
+    "site": "",
+    "total": 0,             # files to process
+    "done": 0,              # files attempted
+    "archived": 0,          # files archived OK
+    "failed": 0,            # files that errored (after retries)
+    "current": "",          # file being processed now
+    "throttle_waits": 0,    # how many times we backed off on 429/503
+    "started_at": None,
+    "finished_at": None,
+    "error": None,
+    "stop": False,          # set by /archive/site/stop — driver checks each loop
+}
+# dedicated single-thread pool so archival never blocks (or is blocked by) a scan
+_arch_executor = ThreadPoolExecutor(max_workers=1)
+
 
 def _run_scan_blocking(site_urls):
     """Driver that runs in a worker thread. Imports scan_core lazily so the
@@ -118,6 +141,97 @@ def _run_scan_blocking(site_urls):
     except Exception as e:
         log.exception("scan driver failed")
         _scan.update(state="error", error=str(e))
+
+
+def _run_archive_site_blocking(site_url, min_size_mb=0, include_versions=True):
+    """Background driver: archive EVERY file on a site, one by one, with no cap.
+
+    - Surveys the site, then loops every file. A file with no version overhead
+      is a quick no-op inside archive_file.
+    - 429/503 throttling is handled inside archive.py (wait honouring Retry-After
+      + retry). We count how often that happened via a module hook so the UI can
+      show "waiting on throttling…". No file is skipped on throttling.
+    - After each file archives OK, reflect it on the dashboard in place.
+    - Checks _arch_job["stop"] before each file so the user can stop gracefully.
+    """
+    import datetime as _dt
+    from scanner import endpoints, archive
+    try:
+        _arch_job.update(state="running", site=site_url, total=0, done=0,
+                         archived=0, failed=0, current="", throttle_waits=0,
+                         error=None, stop=False,
+                         started_at=_dt.datetime.utcnow().isoformat() + "Z",
+                         finished_at=None)
+        survey = endpoints.scan_site(site_url, min_size_mb=min_size_mb)
+        targets = survey.get("sample", [])
+        _arch_job["total"] = len(targets)
+        for t in targets:
+            if _arch_job.get("stop"):
+                _arch_job["state"] = "stopping"
+                break
+            _arch_job["current"] = t.get("name", "")
+            try:
+                res = archive.archive_file(
+                    t["driveId"], t["itemId"], site_url,
+                    item_path=t.get("path"), dry_run=False,
+                    include_versions=include_versions)
+                if isinstance(res, dict) and res.get("status") == "ok":
+                    _arch_job["archived"] += 1
+                    # reflect on the dashboard in place (overhead freed)
+                    try:
+                        _reflect_archive(site_url, t.get("path"))
+                    except Exception:
+                        log.exception("reflect failed for %s", t.get("path"))
+                else:
+                    _arch_job["failed"] += 1
+            except Exception:
+                log.exception("archive failed for %s", t.get("name"))
+                _arch_job["failed"] += 1
+            _arch_job["done"] += 1
+            _arch_job["throttle_waits"] = getattr(archive, "THROTTLE_WAITS", 0)
+        _arch_job["finished_at"] = _dt.datetime.utcnow().isoformat() + "Z"
+        _arch_job["current"] = ""
+        _arch_job["state"] = "done" if not _arch_job.get("stop") else "idle"
+        log.info("site archival finished: %s (%d archived, %d failed)",
+                 site_url, _arch_job["archived"], _arch_job["failed"])
+    except Exception as e:
+        log.exception("site archival driver failed")
+        _arch_job.update(state="error", error=str(e),
+                         finished_at=_dt.datetime.utcnow().isoformat() + "Z")
+
+
+@app.post("/archive/site/start")
+async def archive_site_start(body: dict = Body(default=None)):
+    """Start a background job that archives EVERY file on a site (no cap). Runs
+    until done or stopped; poll /archive/site/status, stop via /archive/site/stop."""
+    body = body or {}
+    site = body.get("site")
+    if not site:
+        raise HTTPException(400, "need 'site'")
+    if _arch_job["state"] in ("running", "stopping"):
+        raise HTTPException(409, "a site archival is already running")
+    loop = asyncio.get_running_loop()
+    loop.run_in_executor(_arch_executor, _run_archive_site_blocking,
+                         site, body.get("min_size_mb", 0),
+                         body.get("include_versions", True))
+    return {"started": True, "site": site}
+
+
+@app.get("/archive/site/status")
+async def archive_site_status():
+    return dict(_arch_job)
+
+
+@app.post("/archive/site/stop")
+async def archive_site_stop():
+    """Request a graceful stop: the driver finishes the current file, then stops.
+    Already-archived files stay archived (and reflected)."""
+    if _arch_job["state"] not in ("running",):
+        return {"stopped": False, "state": _arch_job["state"],
+                "message": "no running archival to stop"}
+    _arch_job["stop"] = True
+    return {"stopped": True, "state": "stopping",
+            "message": "stopping after the current file finishes"}
 
 
 @app.get("/", include_in_schema=False)

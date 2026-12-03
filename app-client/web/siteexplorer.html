@@ -394,8 +394,20 @@
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px">
           <select id="arch-site" class="mig-select"></select>
           <button class="btn btn-ghost" onclick="archiveSite(true)">Preview</button>
-          <button class="btn btn-danger" onclick="archiveSite(false)">Archive site…</button>
+          <button class="btn btn-danger" id="arch-site-go" onclick="startSiteArchival()">Archive whole site…</button>
+          <button class="btn btn-ghost" id="arch-site-stop" onclick="stopSiteArchival()" style="display:none">Stop</button>
           <span id="mig-arch-site-status" style="color:var(--white3);font-size:12px"></span>
+        </div>
+        <!-- live progress for the background site archival -->
+        <div id="arch-site-progress" style="display:none;margin-top:16px">
+          <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--white2);margin-bottom:6px">
+            <span id="arch-prog-text">Starting…</span>
+            <span id="arch-prog-count"></span>
+          </div>
+          <div style="height:10px;border-radius:6px;background:var(--line);overflow:hidden">
+            <div id="arch-prog-bar" style="height:100%;width:0%;background:var(--green,#3fb27f);transition:width .3s"></div>
+          </div>
+          <div id="arch-prog-sub" style="font-size:11px;color:var(--white3);margin-top:6px"></div>
         </div>
         <div id="mig-arch-site-result" style="display:none;margin-top:16px"></div>
       </div>
@@ -1089,10 +1101,20 @@ boot();
     }catch(e){ stat.textContent='failed'; }
   };
   // Archival modal — populate its site dropdown from the scanned sites
-  window.openArchivePanel=function(){
+  window.openArchivePanel=async function(){
     var m=gel('arch-modal'), as=gel('arch-site'), ms=gel('mig-site');
     if(as && ms){ as.innerHTML=ms.innerHTML; as.value=ms.value; }
     m.style.display='flex';
+    // if a background site archival is already running, show its live progress
+    try{
+      var j=await (await fetch('archive/site/status?t='+Date.now(),{cache:'no-store'})).json();
+      if(j && (j.state==='running'||j.state==='stopping')){
+        gel('arch-site-go').style.display='none';
+        gel('arch-site-stop').style.display='';
+        gel('arch-site-progress').style.display='block';
+        pollSiteArchival();
+      }
+    }catch(e){}
   };
   window.closeArchivePanel=function(){ gel('arch-modal').style.display='none'; };
   window.archiveSite=async function(dry){
@@ -1126,6 +1148,59 @@ boot();
       } else { stat.textContent='error'; box.innerHTML='<span style="color:#e68b88">'+esc(j.message||'')+'</span>'; }
     }catch(e){ stat.textContent='failed'; }
   };
+  // ---- background site-level archival: start / stop / live progress ----
+  var _archPoll=null;
+  window.startSiteArchival=async function(){
+    var site='https://'+(gel('arch-site').value||''); if(site==='https://') return;
+    if(!confirm('Archive the WHOLE site?\n\n'+site+'\n\nEvery file’s old versions move to secure storage and are removed from SharePoint, freeing quota. Current versions stay live; everything can be restored anytime.\n\nThis runs in the background — you can keep using the dashboard, and Stop it anytime. Continue?')) return;
+    try{
+      var r=await fetch('archive/site/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({site:site})});
+      var j=await r.json();
+      if(!r.ok){ gel('mig-arch-site-status').textContent=(j.detail||'could not start'); return; }
+      gel('arch-site-go').style.display='none';
+      gel('arch-site-stop').style.display='';
+      gel('arch-site-progress').style.display='block';
+      gel('mig-arch-site-result').style.display='none';
+      pollSiteArchival();
+    }catch(e){ gel('mig-arch-site-status').textContent='failed to start'; }
+  };
+  window.stopSiteArchival=async function(){
+    gel('arch-site-stop').textContent='Stopping…'; gel('arch-site-stop').disabled=true;
+    try{ await fetch('archive/site/stop',{method:'POST'}); }catch(e){}
+  };
+  async function pollSiteArchival(){
+    if(_archPoll) clearTimeout(_archPoll);
+    var j;
+    try{ j=await (await fetch('archive/site/status?t='+Date.now(),{cache:'no-store'})).json(); }
+    catch(e){ _archPoll=setTimeout(pollSiteArchival,3000); return; }
+    var tot=j.total||0, done=j.done||0, pct=tot?Math.round(done/tot*100):0;
+    gel('arch-prog-bar').style.width=pct+'%';
+    gel('arch-prog-count').textContent=done+' / '+tot+' files';
+    var cur=j.current?('Archiving: '+j.current):(j.state==='stopping'?'Finishing current file…':'');
+    gel('arch-prog-text').textContent=(j.state==='running'?cur:(j.state==='stopping'?'Stopping…':j.state))||'Working…';
+    var sub='Archived '+(j.archived||0)+' · failed '+(j.failed||0);
+    if(j.throttle_waits){ sub+=' · waited on throttling '+j.throttle_waits+'× (retrying, nothing skipped)'; }
+    gel('arch-prog-sub').textContent=sub;
+    if(j.state==='running'||j.state==='stopping'){
+      _archPoll=setTimeout(pollSiteArchival,2500);
+    } else {
+      // finished (done / idle after stop / error): reset controls + refresh data
+      gel('arch-site-go').style.display='';
+      gel('arch-site-stop').style.display='none'; gel('arch-site-stop').textContent='Stop'; gel('arch-site-stop').disabled=false;
+      gel('arch-prog-text').textContent=(j.state==='error'?('Error: '+(j.error||'')):'Finished');
+      var rsite=(gel('arch-site').value||'');
+      delete TREE[rsite]; TREE_SUMMARY=null; DATA={sites:[]};
+      await loadArchived(); await loadSummary();
+      try{ DATA=await (await fetch('sites.json?t='+Date.now())).json(); sites=DATA.sites.map(function(s){var impact=s.storageGB>0?Math.round((s.versionsGB/s.storageGB)*100):0;return Object.assign({},s,{impact:impact,savings:s.versionsGB*(RATE_SP-RATE_ADLS),pctQuota:s.quotaGB?Math.round(s.versionsGB/s.quotaGB*100):0});}); }catch(e){}
+      fillMigStats();
+      if(gel('mig-site')&&gel('mig-site').value){ await loadSite(gel('mig-site').value); }
+      window.renderTree();
+    }
+  }
+  // on load, if a job is already running (e.g. page reload), resume showing it
+  (async function(){ try{ var j=await (await fetch('archive/site/status')).json();
+    if(j && (j.state==='running'||j.state==='stopping')){ gel('arch-site-go')&&(gel('arch-site-go').style.display='none'); } }catch(e){} })();
+
   // called when the user picks a different site — lazy-load that site first
   window.onSiteChange=async function(){
     var sel=gel('mig-site'); if(!sel) return;
