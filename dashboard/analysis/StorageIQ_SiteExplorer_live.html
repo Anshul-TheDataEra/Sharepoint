@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>StorageIQ — Site Explorer</title>
+<style>
+  :root{
+    --navy:#0b1220; --navy2:#111a2c; --navy3:#182238; --line:#26314a;
+    --white:#f4f6fb; --white2:#c7cfe0; --white3:#8993ac;
+    --gold:#e8b95f; --gold-dim:rgba(232,185,95,.12); --gold-line:rgba(232,185,95,.35);
+    --blue:#4f8ff0; --green:#3fbf83; --amber:#e8b95f; --red:#e2554f; --teal:#3fb6b0;
+    --radius:8px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--navy);color:var(--white);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:13px}
+  .wrap{max-width:1360px;margin:0 auto;padding:28px 32px 60px}
+  .top{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:22px;flex-wrap:wrap;gap:12px}
+  .eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);font-weight:600;margin-bottom:6px}
+  h1{margin:0;font-size:22px;font-weight:600;color:var(--white)}
+  .sub{color:var(--white3);font-size:12.5px;margin-top:6px;max-width:640px;line-height:1.5}
+  .badge{font-size:11px;padding:5px 10px;border-radius:5px;border:1px solid var(--line);color:var(--white3);white-space:nowrap}
+  .badge.live{color:var(--green);border-color:rgba(63,191,131,.35);background:rgba(63,191,131,.08)}
+
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:22px}
+  .tile{background:var(--navy2);border:1px solid var(--line);border-radius:var(--radius);padding:13px 14px;border-left:2px solid var(--tile-c,var(--blue))}
+  .tile-lbl{font-size:10.5px;color:var(--white3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
+  .tile-val{font-size:19px;font-weight:600}
+  .tile-sub{font-size:11px;color:var(--white3);margin-top:3px}
+
+  .panel{background:var(--navy2);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px;margin-bottom:18px}
+  .panel-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+  .panel-title{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--white3);font-weight:600}
+  .reset{background:none;border:1px solid var(--line);color:var(--white2);font-size:11px;padding:5px 12px;border-radius:6px;cursor:pointer}
+  .reset:hover{border-color:var(--white3)}
+
+  .filters{display:grid;grid-template-columns:repeat(4,1fr);gap:16px 22px}
+  .f-group label{display:block;font-size:11px;color:var(--white3);margin-bottom:6px}
+  .f-vals{display:flex;justify-content:space-between;font-size:11px;color:var(--white2);margin-bottom:4px;font-variant-numeric:tabular-nums}
+  input[type=range]{width:100%;accent-color:var(--gold)}
+  input[type=text],input[type=number]{width:100%;background:var(--navy3);border:1px solid var(--line);color:var(--white);border-radius:6px;padding:7px 10px;font-size:12.5px}
+  input[type=text]::placeholder{color:var(--white3)}
+
+  table{width:100%;border-collapse:collapse}
+  thead th{text-align:left;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--white3);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+  th.num,td.num{text-align:right}
+  tbody td{padding:9px 10px;border-bottom:1px solid var(--line);color:var(--white2);white-space:nowrap}
+  tbody tr{cursor:pointer;transition:background .1s}
+  tbody tr:hover{background:var(--navy3)}
+  tbody tr.real td:first-child{color:var(--gold)}
+  .site-url{color:var(--white);font-weight:500}
+  .site-title{color:var(--white3);font-size:11.5px}
+  .pill{font-size:10px;padding:2px 7px;border-radius:10px;font-weight:600}
+  .pill.high{background:rgba(226,85,79,.15);color:var(--red)}
+  .pill.med{background:rgba(232,185,95,.15);color:var(--amber)}
+  .pill.low{background:rgba(63,191,131,.15);color:var(--green)}
+  .count{font-size:11px;color:var(--white3)}
+
+  .pager{display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:11.5px;color:var(--white3)}
+  .pager button{background:none;border:1px solid var(--line);color:var(--white2);padding:5px 10px;border-radius:6px;cursor:pointer;font-size:11.5px}
+  .pager button:disabled{opacity:.35;cursor:default}
+
+  .drill{border-top:2px solid var(--gold-line);margin-top:8px}
+  .drill-head{display:flex;justify-content:space-between;align-items:flex-start;padding:16px 4px 12px}
+  .drill-title{font-size:14px;font-weight:600;color:var(--white)}
+  .drill-url{font-size:11.5px;color:var(--white3);margin-top:3px}
+  .close-x{background:none;border:none;color:var(--white3);font-size:18px;cursor:pointer;line-height:1}
+  .drill-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+  .notice{font-size:11.5px;color:var(--white3);background:var(--navy3);border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin-bottom:12px;line-height:1.5}
+  .notice.real{color:var(--green);background:rgba(63,191,131,.06);border-color:rgba(63,191,131,.25)}
+
+  @media (max-width:1100px){.tiles{grid-template-columns:repeat(3,1fr)}.filters{grid-template-columns:repeat(2,1fr)}}
+  .tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  html,body{overflow-x:hidden;max-width:100%}
+  table{min-width:760px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="top">
+    <div>
+      <div class="eyebrow">StorageIQ · Discovery output</div>
+      <h1>Site Explorer</h1>
+      <div class="sub">Aggregate view across every scanned site collection. Filters run against the site-level rollup — no individual file is ever loaded into this view. Click a row to drill into that one site's file-level detail.</div>
+    </div>
+    <span class="badge live" id="scale-badge">live Graph API scan data</span>
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <span class="panel-title">Filters</span>
+      <button class="reset" onclick="resetFilters()">Reset filters</button>
+    </div>
+    <div class="filters">
+      <div class="f-group">
+        <label>Site search</label>
+        <input type="text" id="f-search" placeholder="Filter by URL, title or department" oninput="applyFilters()">
+      </div>
+      <div class="f-group">
+        <label>Max total files</label>
+        <input type="number" id="f-files-hi" placeholder="no limit" min="0" oninput="applyFilters()">
+      </div>
+      <div class="f-group">
+        <label>Max storage used (GB)</label>
+        <input type="number" id="f-storage-hi" placeholder="no limit" min="0" oninput="applyFilters()">
+      </div>
+      <div class="f-group">
+        <label>Min version overhead (GB)</label>
+        <input type="number" id="f-ver-hi" placeholder="no limit" min="0" oninput="applyFilters()">
+      </div>
+      <div class="f-group">
+        <label>Version impact — min overhead as % of storage</label>
+        <div class="f-vals"><span id="v-impact-lo">0%</span><span id="v-impact-hi">300%</span></div>
+        <input type="range" id="f-impact-lo" min="0" max="300" value="0" step="5" oninput="syncRange('impact');applyFilters()">
+      </div>
+      <div class="f-group">
+        <label>Storage quota (GB)</label>
+        <select id="f-quota" onchange="applyFilters()" style="width:100%;background:var(--navy3);border:1px solid var(--line);color:var(--white);border-radius:6px;padding:7px 10px;font-size:12.5px">
+          <option value="0">Any</option>
+          <option value="100">100+</option>
+          <option value="500">500+</option>
+          <option value="1000">1,000+</option>
+          <option value="5000">5,000+</option>
+        </select>
+      </div>
+      <div class="f-group">
+        <label>Admin(s) on site</label>
+        <div class="f-vals"><span id="v-admin-lo">1</span><span id="v-admin-hi">13</span></div>
+        <input type="range" id="f-admin-hi" min="1" max="13" value="13" step="1" oninput="syncRange('admin');applyFilters()">
+      </div>
+      <div class="f-group">
+        <label>Last activity after</label>
+        <input type="text" id="f-activity" placeholder="YYYY-MM-DD" oninput="applyFilters()">
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <span class="panel-title">Sites</span>
+      <span class="count" id="result-count"></span>
+    </div>
+    <div class="tblwrap"><table>
+      <thead>
+        <tr>
+          <th onclick="sortBy('webUrl')">Site collection</th>
+          <th>Department</th>
+          <th class="num" onclick="sortBy('totalFiles')">Total files</th>
+          <th class="num" onclick="sortBy('storageGB')">Storage (GB)</th>
+          <th class="num" onclick="sortBy('totalWithVerGB')">Total w/ versions (GB)</th>
+          <th class="num" onclick="sortBy('quotaGB')">% of quota</th>
+          <th class="num" onclick="sortBy('versionsGB')">Version overhead (GB)</th>
+          <th class="num" onclick="sortBy('impact')">Version impact</th>
+          <th class="num" onclick="sortBy('savings')">Recoverable / mo</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table></div>
+    <div class="pager">
+      <span id="page-info"></span>
+      <div>
+        <button id="prev-btn" onclick="changePage(-1)">&larr; Prev</button>
+        <button id="next-btn" onclick="changePage(1)">Next &rarr;</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel drill" id="drill-panel" style="display:none"></div>
+
+</div>
+
+<script>
+const RATE_SP = 0.20, RATE_ADLS = 0.003;
+let DATA = {sites: []};
+let FILES=null;
+async function loadFiles(){if(FILES)return FILES;try{FILES=await (await fetch('allfiles.json',{cache:'force-cache'})).json();}catch(e){FILES={};}return FILES;}
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+let sites = [];
+let filtered = [];
+let sortKey = 'versionsGB', sortDir = -1;
+let page = 0;
+const PAGE_SIZE = 12;
+let selectedSite = null;
+
+function fmt(n){ return Math.round(n).toLocaleString(); }
+function fmt1(n){
+  if(!n) return '0';
+  if(Math.abs(n) < 1) return n.toFixed(5).replace(/0+$/,'').replace(/\.$/,'');
+  return (Math.round(n*10)/10).toLocaleString();
+}
+
+function syncRange(kind){
+  if(kind==='files') document.getElementById('v-files-hi').textContent = fmt(+document.getElementById('f-files-hi').value);
+  if(kind==='storage') document.getElementById('v-storage-hi').textContent = fmt(+document.getElementById('f-storage-hi').value);
+  if(kind==='ver') document.getElementById('v-ver-hi').textContent = fmt(+document.getElementById('f-ver-hi').value);
+  if(kind==='impact') document.getElementById('v-impact-lo').textContent = document.getElementById('f-impact-lo').value+'%';
+  if(kind==='admin') document.getElementById('v-admin-hi').textContent = document.getElementById('f-admin-hi').value;
+}
+
+function resetFilters(){
+  document.getElementById('f-search').value='';
+  document.getElementById('f-files-hi').value='';
+  document.getElementById('f-storage-hi').value='';
+  document.getElementById('f-ver-hi').value='';
+  document.getElementById('f-impact-lo').value=0;
+  document.getElementById('f-quota').value=0;
+  document.getElementById('f-admin-hi').value=(window.__MAX||{a:13}).a;
+  document.getElementById('f-activity').value='';
+  ['impact','admin'].forEach(syncRange);
+  applyFilters();
+}
+
+function applyFilters(){
+  const search = document.getElementById('f-search').value.toLowerCase().trim();
+  const _fv=document.getElementById('f-files-hi').value; const filesHi = _fv===''?Infinity:+_fv;
+  const _sv=document.getElementById('f-storage-hi').value; const storageHi = _sv===''?Infinity:+_sv;
+  const _vv=document.getElementById('f-ver-hi').value; const verLo = _vv===''?0:+_vv;
+  const impactLo = +document.getElementById('f-impact-lo').value;
+  const quotaMin = +document.getElementById('f-quota').value;
+  const adminHi = +document.getElementById('f-admin-hi').value;
+  const activityAfter = document.getElementById('f-activity').value.trim();
+
+  filtered = sites.filter(s=>{
+    if(search && !(s.webUrl.toLowerCase().includes(search)||s.title.toLowerCase().includes(search))) return false;
+    if(s.totalFiles>filesHi) return false;
+    if(s.storageGB>storageHi) return false;
+    if(s.versionsGB<verLo) return false;
+    if(s.impact<impactLo) return false;
+    if(quotaMin>0 && s.quotaGB<quotaMin) return false;
+    if(s.admins>adminHi) return false;
+    if(activityAfter && s.lastActivity < activityAfter) return false;
+    return true;
+  });
+  page = 0;
+  renderTiles();
+  renderTable();
+}
+
+function sortBy(key){
+  if(sortKey===key) sortDir*=-1; else { sortKey=key; sortDir=-1; }
+  renderTable();
+}
+
+function renderTiles(){
+  const totalFiles = filtered.reduce((a,s)=>a+s.totalFiles,0);
+  const totalStorage = filtered.reduce((a,s)=>a+s.storageGB,0);
+  const totalVer = filtered.reduce((a,s)=>a+s.versionsGB,0);
+  const totalSavings = filtered.reduce((a,s)=>a+s.savings,0);
+  const totalWithVer = filtered.reduce((a,s)=>a+s.totalWithVerGB,0);
+  const avgImpact = filtered.length ? Math.round(filtered.reduce((a,s)=>a+s.impact,0)/filtered.length) : 0;
+  const el = document.getElementById('tiles');
+  el.innerHTML = `
+    <div class="tile" style="--tile-c:var(--blue)"><div class="tile-lbl">Sites in view</div><div class="tile-val">${fmt(filtered.length)}</div><div class="tile-sub">of ${fmt(sites.length)} scanned · live data</div></div>
+    <div class="tile" style="--tile-c:var(--amber)"><div class="tile-lbl">Total files</div><div class="tile-val">${fmt(totalFiles)}</div><div class="tile-sub">counts only, not loaded</div></div>
+    <div class="tile" style="--tile-c:var(--blue)"><div class="tile-lbl">Storage used</div><div class="tile-val">${fmt(totalStorage)} GB</div><div class="tile-sub">current, no versions</div></div>
+    <div class="tile" style="--tile-c:var(--amber)"><div class="tile-lbl">Total with versions</div><div class="tile-val">${fmt(totalWithVer)} GB</div><div class="tile-sub">current + all versions</div></div>
+    <div class="tile" style="--tile-c:var(--red)"><div class="tile-lbl">Version overhead</div><div class="tile-val">${fmt(totalVer)} GB</div><div class="tile-sub">recoverable if 1 kept</div></div>
+    <div class="tile" style="--tile-c:var(--red)"><div class="tile-lbl">Avg version impact</div><div class="tile-val">${avgImpact}%</div><div class="tile-sub">overhead vs current size</div></div>
+    <div class="tile" style="--tile-c:var(--green)"><div class="tile-lbl">Recoverable / mo</div><div class="tile-val">$${fmt(totalSavings)}</div><div class="tile-sub">SharePoint $0.20 vs ADLS $0.003/GB</div></div>
+  `;
+}
+
+function impactPill(v){
+  const cls = v>=150 ? 'high' : v>=60 ? 'med' : 'low';
+  return `<span class="pill ${cls}">${v}%</span>`;
+}
+
+function renderTable(){
+  const sorted = [...filtered].sort((a,b)=> (a[sortKey]-b[sortKey])*sortDir);
+  const start = page*PAGE_SIZE;
+  const pageRows = sorted.slice(start, start+PAGE_SIZE);
+  const tbody = document.getElementById('tbody');
+  tbody.innerHTML = pageRows.map(s=>`
+    <tr class="${s.real?'real':''}" onclick="openDrill('${s.id}')">
+      <td><div class="site-url">${s.webUrl}${s.real?' &#9733;':''}${s.noContentFound?' <span class="site-title" title="Scanned — document library empty (Teams chat/wiki only)">(no doc content)</span>':''}</div></td>
+      <td class="site-title">${s.title}</td>
+      <td class="num">${fmt(s.totalFiles)}</td>
+      <td class="num">${fmt1(s.storageGB)}</td><td class="num">${fmt1(s.totalWithVerGB)}</td>
+      <td class="num">${s.pctQuota}%</td>
+      <td class="num">${fmt1(s.versionsGB)}</td>
+      <td class="num">${impactPill(s.impact)}</td>
+      <td class="num">$${fmt(s.savings)}</td>
+    </tr>
+  `).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--white3);padding:24px">No sites match these filters</td></tr>';
+
+  document.getElementById('result-count').textContent = `${fmt(filtered.length)} sites match`;
+  document.getElementById('page-info').textContent = filtered.length ? `${start+1}\u2013${Math.min(start+PAGE_SIZE,filtered.length)} of ${filtered.length}` : '';
+  document.getElementById('prev-btn').disabled = page===0;
+  document.getElementById('next-btn').disabled = start+PAGE_SIZE>=filtered.length;
+}
+
+function changePage(dir){
+  page += dir;
+  renderTable();
+}
+
+async function openDrill(id){
+  const s = sites.find(x=>x.id===id);
+  await loadFiles();
+  selectedSite = s;
+  const panel = document.getElementById('drill-panel');
+  panel.style.display = 'block';
+
+  let filesHtml = '';
+  if(s.noContentFound){
+    filesHtml = `<div class="notice">Scanned via Graph API — this site's document library held no files above the size threshold (likely a Teams-chat/wiki-only site with nothing uploaded). Files/storage shown here come from the admin export, not our own file-level scan.</div>`;
+  } else if(s.real){
+    const _fl = FILES[s.webUrl]||[];
+    filesHtml = `
+      <div class="notice real">Confirmed scan data &mdash; ${fmt(s.totalFiles)} files scanned via Graph API. Showing all ${fmt(_fl.length)} files that have more than one version (these carry all the recoverable overhead); the other ${fmt(s.totalFiles-_fl.length)} files have a single version and no overhead.</div>
+      <input type="text" id="drill-search" placeholder="filter these files by name" oninput="drillFilter(this.value)" style="margin-bottom:10px">
+      <div class="tblwrap"><table>
+        <thead><tr><th>File</th><th class="num">Current size (MB)</th><th class="num">Versions</th><th class="num">Total w/ versions (GB)</th><th class="num">Overhead (GB)</th></tr></thead>
+        <tbody id="drill-tbody"></tbody>
+      </table></div>
+      <div class="pager"><span id="drill-page-info"></span><div><button id="drill-prev" onclick="drillPage(-1)">&larr; Prev</button> <button id="drill-next" onclick="drillPage(1)">Next &rarr;</button></div></div>`;
+  } else {
+    filesHtml = `<div class="notice">Illustrative site &mdash; aggregate numbers only, generated to demonstrate scale across 5,000 sites. Connect this tenant's live scan to populate file-level drill-down here, identical in shape to the R&amp;D Documents site above.</div>`;
+  }
+
+  panel.innerHTML = `
+    <div class="drill-head">
+      <div>
+        <div class="drill-title">${s.webUrl}</div>
+        <div class="drill-url">${s.title} &middot; ${s.template} &middot; created ${s.created} &middot; last activity ${s.lastActivity} &middot; ${s.admins} admin(s), ${s.owners} owner(s)</div>
+      </div>
+      <button class="close-x" onclick="closeDrill()">&times;</button>
+    </div>
+    <div class="drill-tiles">
+      <div class="tile" style="--tile-c:var(--blue)"><div class="tile-lbl">Total files</div><div class="tile-val">${fmt(s.totalFiles)}</div></div>
+      <div class="tile" style="--tile-c:var(--blue)"><div class="tile-lbl">Storage used</div><div class="tile-val">${fmt1(s.storageGB)} GB</div><div class="tile-sub">${s.pctQuota}% of ${fmt(s.quotaGB)} GB quota</div></div>
+      <div class="tile" style="--tile-c:var(--red)"><div class="tile-lbl">Version overhead</div><div class="tile-val">${fmt1(s.versionsGB)} GB</div><div class="tile-sub">${s.impact}% version impact</div></div>
+      <div class="tile" style="--tile-c:var(--green)"><div class="tile-lbl">Recoverable / mo</div><div class="tile-val">$${fmt(s.savings)}</div><div class="tile-sub">keep 1 version, archive rest to ADLS</div></div>
+    </div>
+    ${filesHtml}
+  `;
+  if(s.real){ window.__DF = FILES[s.webUrl]||[]; window.__DFf = window.__DF; window.__DFp = 0; renderDrillFiles(); }
+  panel.scrollIntoView({behavior:'smooth', block:'nearest'});
+}
+
+function renderDrillFiles(){
+  const list=window.__DFf||[], PS=50, pg=window.__DFp||0;
+  const rows=list.slice(pg*PS,(pg+1)*PS);
+  const tb=document.getElementById('drill-tbody'); if(!tb) return;
+  tb.innerHTML = rows.map(f=>`<tr><td>${esc(f[0])}</td><td class="num">${f[1]}</td><td class="num">${f[2]}</td><td class="num">${f[3]}</td><td class="num">${f[4]}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;padding:16px;color:var(--white3)">no files</td></tr>';
+  document.getElementById('drill-page-info').textContent = list.length ? `${pg*PS+1}–${Math.min((pg+1)*PS,list.length)} of ${fmt(list.length)}` : '';
+  document.getElementById('drill-prev').disabled = pg===0;
+  document.getElementById('drill-next').disabled = (pg+1)*PS>=list.length;
+}
+function drillPage(d){ window.__DFp=(window.__DFp||0)+d; renderDrillFiles(); }
+function drillFilter(q){ q=q.toLowerCase().trim(); window.__DFf = q ? window.__DF.filter(f=>f[0].toLowerCase().includes(q)) : window.__DF; window.__DFp=0; renderDrillFiles(); }
+function closeDrill(){
+  document.getElementById('drill-panel').style.display = 'none';
+  selectedSite = null;
+}
+
+function initRanges(){
+  const mA=Math.max(...sites.map(s=>s.admins),1);
+  const e=document.getElementById('f-admin-hi'); e.max=mA; e.value=mA; document.getElementById('v-admin-hi').textContent=mA;
+}
+async function boot(){
+  try{
+    DATA = await (await fetch('sites.json?t='+Date.now())).json();
+  }catch(e){ DATA = {sites: []}; }
+  sites = DATA.sites.map(s=>{
+    const impact = s.storageGB>0 ? Math.round((s.versionsGB/s.storageGB)*100) : 0;
+    const savings = Math.round(s.versionsGB*(RATE_SP-RATE_ADLS));
+    const pctQuota = s.quotaGB>0 ? Math.round((s.storageGB/s.quotaGB)*100) : 0;
+    return {...s, impact, savings, pctQuota};
+  });
+  filtered = [...sites];
+  initRanges();
+  renderTiles();
+  renderTable();
+}
+boot();
+</script>
+</body>
+</html>

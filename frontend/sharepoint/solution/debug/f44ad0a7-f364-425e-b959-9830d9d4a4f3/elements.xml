@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Elements xmlns="http://schemas.microsoft.com/sharepoint/">
+    <!-- 101 = Document Library (Shared Documents). This is the one that was missing. -->
+    <CustomAction
+        Title="VersionHistoryCommandSet"
+        RegistrationId="101"
+        RegistrationType="List"
+        Location="ClientSideExtension.ListViewCommandSet.CommandBar"
+        ClientSideComponentId="2239869f-d048-4fa6-8872-f30efa9e65ce"
+        ClientSideComponentProperties="{&quot;azureFuncBase&quot;:&quot;https://storageiq-client.azurewebsites.net&quot;,&quot;costIntelligenceUrl&quot;:&quot;https://storageiq-client.azurewebsites.net&quot;}">
+    </CustomAction>
+    <!-- 100 = generic custom list (kept for completeness) -->
+    <CustomAction
+        Title="VersionHistoryCommandSet"
+        RegistrationId="100"
+        RegistrationType="List"
+        Location="ClientSideExtension.ListViewCommandSet.CommandBar"
+        ClientSideComponentId="2239869f-d048-4fa6-8872-f30efa9e65ce"
+        ClientSideComponentProperties="{&quot;azureFuncBase&quot;:&quot;https://storageiq-client.azurewebsites.net&quot;,&quot;costIntelligenceUrl&quot;:&quot;https://storageiq-client.azurewebsites.net&quot;}">
+    </CustomAction>
+</Elements>

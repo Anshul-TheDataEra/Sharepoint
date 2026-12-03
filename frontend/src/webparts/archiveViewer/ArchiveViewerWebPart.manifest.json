@@ -1,0 +1,27 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/spfx/client-side-web-part-manifest.schema.json",
+  "id": "b1f959f2-b6cb-462e-9416-04faec541fa4",
+  "alias": "ArchiveViewerWebPart",
+  "componentType": "WebPart",
+
+  "version": "*",
+  "manifestVersion": 2,
+
+  "requiresCustomScript": false,
+  "supportedHosts": ["SharePointWebPart"],
+
+  "preconfiguredEntries": [
+    {
+      "groupId": "5c03119e-3074-46fd-976b-c60198311f70",
+      "group": { "default": "Advanced" },
+      "title": { "default": "Archive Viewer" },
+      "description": {
+        "default": "Views, downloads and restores a file archived to Azure Data Lake Storage. Reads the archive id from the page's ?aid= query string."
+      },
+      "officeFabricIconFontName": "Archive",
+      "properties": {
+        "azureFuncBase": ""
+      }
+    }
+  ]
+}

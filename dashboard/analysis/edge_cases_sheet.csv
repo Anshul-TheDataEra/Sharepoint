@@ -1,0 +1,56 @@
+site_name,url,status,admin_files,admin_GB,our_files,our_withVerGB,pct_of_admin,category,note
+CSA Product Engineering,https://osram.sharepoint.com/sites/csaproductengineering,LOCKED(423),15728,99.1,15670,99.8,101,locked,site locked (423) - cannot scan via API
+TE Backend Technology,https://osram.sharepoint.com/sites/10005071,ok(200),24215,84.9,21,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+LARP Product Familly,https://osram.sharepoint.com/sites/10002013,ok(200),61587,84.4,0,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+Controlled Documents - Others,https://osram.sharepoint.com/sites/app01-10003211,ok(200),2952,78.8,0,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+OS COO DE4 - Frontend,https://osram.sharepoint.com/sites/10000520,ok(200),31102,78.3,374,0.9,1,recycle/deleted content,drives accessible(200) but EMPTY
+Fertigung,https://osram.sharepoint.com/sites/10004893,ok(200),21312,76.7,480,0.4,0,recycle/deleted content,drives accessible(200) but EMPTY
+APAC Finance Applications,https://osram.sharepoint.com/sites/app01-10002290,ok(200),200411,75.6,1,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+Purchase Specification Support,https://osram.sharepoint.com/sites/app01-10002895,ok(200),9900,74.6,1,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+OS IL - ILLUMINATION,https://osram.sharepoint.com/sites/10003480,ok(200),79019,72.4,177,0.1,0,recycle/deleted content,drives accessible(200) but EMPTY
+Specialty Lighting - Development,https://osram.sharepoint.com/sites/10001797,ok(200),51729,55.2,20,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+Launch Support & Chip Management,https://osram.sharepoint.com/sites/10001741,ok(200),11781,49.5,40,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+OS Q internal,https://osram.sharepoint.com/sites/10001124,ok(200),25209,49.2,65,0.2,0,recycle/deleted content,drives accessible(200) but EMPTY
+Optimization Measure Tool - OMT,https://osram.sharepoint.com/sites/10005029,ok(200),8528,47.9,997,0.7,1,recycle/deleted content,drives accessible(200) but EMPTY
+GSS-APAC WF,https://osram.sharepoint.com/sites/10003984,ok(200),150256,47,1,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+OS F&C Regensburg,https://osram.sharepoint.com/sites/10000571,ok(200),12215,44.4,16,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+Sandbox Work Space,https://osram.sharepoint.com/sites/sandboxteamshpteam,ok(200),39560,43.4,117,0.4,1,recycle/deleted content,drives accessible(200) but EMPTY
+GBS-Global Intranet Site,https://osram.sharepoint.com/sites/10004602,ok(200),10922,43,223,0.7,2,recycle/deleted content,drives accessible(200) but EMPTY
+APAC Finance Applications,https://osram.sharepoint.com/sites/k2dev10002290,ok(200),123705,41.2,1,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+OS OP IE FE-RBG,https://osram.sharepoint.com/sites/10000376,ok(200),10008,37.7,21,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+SP Automotive,https://osram.sharepoint.com/sites/10004053,ok(200),20741,37.1,3,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+SP CQM,https://osram.sharepoint.com/sites/10004562,ok(200),45909,36.4,73,0.1,0,recycle/deleted content,drives accessible(200) but EMPTY
+OSRAM Global License Management,https://osram.sharepoint.com/sites/10001896,ok(200),32621,36.2,7,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+Contracts (CLM) QA,https://osram.sharepoint.com/sites/contracts-qa,ok(200),32853,34.2,109,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+OS BA PL AM / SE /VL,https://osram.sharepoint.com/sites/10001916,ok(200),10428,34.1,39,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+Test Production Systems,https://osram.sharepoint.com/teams/testproductionsystems,ok(200),527,29.9,349,1.4,5,recycle/deleted content,drives accessible(200) but EMPTY
+JP-YOK Public Share,https://osram.sharepoint.com/teams/jp-yokpublicshare,ok(200),29,28.8,2,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+Claypaky Videos,https://osram.sharepoint.com/teams/claypakyvideos,LOCKED(423),61,10.4,0,0,0,locked,site locked (423) - cannot scan via API
+msp_quotes,https://osram.sharepoint.com/sites/msp_quotes,ok(200),21,7.7,13,0,1,recycle/deleted content,drives accessible(200) but EMPTY
+Characterization,https://osram.sharepoint.com/sites/10004754,ok(200),163,6.6,119,0.1,2,recycle/deleted content,drives accessible(200) but EMPTY
+Get your Problems solved!,https://osram.sharepoint.com/sites/10003292,ok(200),21,4.6,0,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+OS Technology Innovation,https://osram.sharepoint.com/sites/10001763,DELETED(404),1755,3.6,1705,3.5,99,deleted,site no longer exists
+Human Resources - Malaysia,https://osram.sharepoint.com/sites/humanresources-malaysia,ok(200),110,3.4,24,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+ams OSRAM Global Business Service,https://osram.sharepoint.com/sites/amsosramglobalbusinessservice,ok(200),403,3.3,63,0.2,7,recycle/deleted content,drives accessible(200) but EMPTY
+Workflow Development Group,https://osram.sharepoint.com/teams/workflowdevelopmentgroup,ok(200),60,2.7,20,0,1,recycle/deleted content,drives accessible(200) but EMPTY
+APAC CQM,https://osram.sharepoint.com/teams/apaccqm,ok(200),118,2.1,117,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+Global Public Funding,https://osram.sharepoint.com/sites/global-public-rd-funding,ok(200),291,2,19,0.1,3,recycle/deleted content,drives accessible(200) but EMPTY
+Social Selling Exchange Group,https://osram.sharepoint.com/teams/socialmedia,DELETED(404),35,1.8,13,2.2,122,deleted,site no longer exists
+Test Support Board,https://osram.sharepoint.com/sites/testsupportboard,ok(200),299,1.8,61,0.1,7,recycle/deleted content,drives accessible(200) but EMPTY
+PMO Workspace,https://osram.sharepoint.com/sites/10002182,LOCKED(423),1716,1.8,1700,1.7,100,locked,site locked (423) - cannot scan via API
+Global Talent - Segmentation VIS,https://osram.sharepoint.com/teams/globaltalent-segmentationvis,DELETED(404),170,1.7,151,1.7,101,deleted,site no longer exists
+CAD Collaboration OS,https://osram.sharepoint.com/sites/10003718,ok(200),136,1.5,6,0,0,recycle/deleted content,drives accessible(200) but EMPTY
+Foshan,https://osram.sharepoint.com/sites/foshan,ok(200),328,1.3,18,0.1,4,recycle/deleted content,drives accessible(200) but EMPTY
+OS RD Main Page - GNA,https://osram.sharepoint.com/sites/osrdgna,LOCKED(423),456,1.3,360,1.2,94,locked,site locked (423) - cannot scan via API
+Desarrollo procesos Andina,https://osram.sharepoint.com/teams/desarrolloprocesosandina,DELETED(404),145,0.9,121,0.9,101,deleted,site no longer exists
+TACOS,https://osram.sharepoint.com/teams/tacos,DELETED(404),49,0.2,36,0.2,100,deleted,site no longer exists
+4014 Jasmine,https://osram.sharepoint.com/teams/4014jasmine2,DELETED(404),121,0.2,94,0.2,125,deleted,site no longer exists
+OSRAM Hungarian branch office,https://osram.sharepoint.com/teams/osramhungarianbranchoffice,DELETED(404),58,0.1,45,0.1,103,deleted,site no longer exists
+Global Employee Survey,https://osram.sharepoint.com/sites/globalemployeesurvey,LOCKED(423),105,0.1,0,0,0,locked,site locked (423) - cannot scan via API
+Corporate Responsibility @ OSRAM,https://osram.sharepoint.com/sites/presponsibleprocurement,DELETED(404),45,0,8,0,91,deleted,site no longer exists
+Global Strategic Pricing Office 1 2,https://osram.sharepoint.com/sites/globalstrategicpricingoffice12,DELETED(404),11,0,11,0,0,deleted,site no longer exists
+Global Strategic Pricing Office 1 2 3,https://osram.sharepoint.com/sites/globalstrategicpricingoffice123,DELETED(404),11,0,11,0,0,deleted,site no longer exists
+Healthy Lifestyle,https://osram.sharepoint.com/teams/healthylifestyle-498860,DELETED(404),5,0,5,0,0,deleted,site no longer exists
+LS OLQ-A-Team,https://osram.sharepoint.com/sites/lsolq-a-team,DELETED(404),51,0,21,0,0,deleted,site no longer exists
+New Pricing 2027,https://osram.sharepoint.com/teams/newpricing2026-724402,DELETED(404),3,0,0,0,0,deleted,site no longer exists
+OS COO DE4 PI DDM,https://osram.sharepoint.com/sites/10000526,DELETED(404),27,0,2,0,0,deleted,site no longer exists

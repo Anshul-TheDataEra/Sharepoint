@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StorageIQ — Savings Calculator</title>
+<style>
+  :root{
+    --navy:#0b1220; --navy2:#111a2c; --navy3:#182238; --line:#26314a;
+    --white:#f4f6fb; --white2:#c7cfe0; --white3:#8993ac;
+    --gold:#e8b95f; --gold-dim:rgba(232,185,95,.12); --gold-line:rgba(232,185,95,.35);
+    --blue:#4f8ff0; --green:#3fbf83; --amber:#e8b95f; --red:#e2554f; --teal:#3fb6b0;
+    --radius:8px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--navy);color:var(--white);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:13px}
+  .wrap{max-width:1180px;margin:0 auto;padding:28px 32px 60px}
+  .top{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:8px;flex-wrap:wrap;gap:12px}
+  .eyebrow{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);font-weight:600;margin-bottom:6px}
+  h1{margin:0;font-size:24px;font-weight:600;color:var(--white);letter-spacing:-.01em}
+  .sub{color:var(--white3);font-size:12.5px;margin-top:8px;max-width:680px;line-height:1.55}
+  .badge{font-size:11px;padding:5px 10px;border:1px solid var(--line);border-radius:5px;color:var(--white3)}
+  nav.tabs{display:flex;gap:4px;margin:20px 0 24px;border-bottom:1px solid var(--line)}
+  nav.tabs a{font-size:12.5px;color:var(--white3);text-decoration:none;padding:10px 16px;border-bottom:2px solid transparent;font-weight:500}
+  nav.tabs a:hover{color:var(--white2)}
+  nav.tabs a.active{color:var(--gold);border-bottom-color:var(--gold)}
+
+  .c-blue{color:var(--blue)}.c-gold{color:var(--gold)}.c-green{color:var(--green)}.c-red{color:var(--red)}.c-teal{color:var(--teal)}
+
+  .sec{display:flex;align-items:center;gap:12px;margin:26px 0 14px}
+  .sec-tag{font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--gold);background:var(--gold-dim);border:1px solid var(--gold-line);padding:3px 9px;border-radius:5px}
+  .sec-title{font-size:13px;color:var(--white2);font-weight:600}
+  .sec-rule{flex:1;height:1px;background:var(--line)}
+
+  .panel{background:var(--navy2);border:1px solid var(--line);border-radius:var(--radius);padding:22px 24px;margin-bottom:18px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:40px}
+  @media(max-width:720px){.grid2{grid-template-columns:1fr;gap:20px}}
+  .grouplbl{font-size:10px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--white3);margin-bottom:18px}
+  .ctrl{display:flex;align-items:center;gap:14px;margin-bottom:20px}
+  .ctrl .lbl{flex:1;font-size:12.5px;color:var(--white2)}
+  .ctrl .lbl small{display:block;font-size:10.5px;color:var(--white3);margin-top:2px;line-height:1.4}
+  .ctrl input[type=range]{flex:1.1;accent-color:var(--gold);min-width:90px}
+  .ctrl .val{width:78px;text-align:right;font-size:14px;font-weight:600;color:var(--gold);font-variant-numeric:tabular-nums}
+
+  .g4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+  @media(max-width:720px){.g4{grid-template-columns:1fr 1fr}}
+  .kpi{background:var(--navy2);border:1px solid var(--line);border-radius:var(--radius);padding:16px 16px;border-top:2px solid var(--tile-c,var(--blue))}
+  .tile-lbl{font-size:10.5px;color:var(--white3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
+  .tile-val{font-size:23px;font-weight:600;font-variant-numeric:tabular-nums}
+  .tile-sub{font-size:11px;color:var(--white3);margin-top:3px}
+
+  table{width:100%;border-collapse:collapse}
+  thead th{text-align:right;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--white3);padding:9px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+  thead th:first-child{text-align:left}
+  tbody td{padding:10px 12px;border-bottom:1px solid var(--line);color:var(--white2);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  tbody td:first-child{text-align:left;color:var(--white);font-weight:500}
+  tbody tr:last-child td{border-bottom:none}
+  .anno{font-size:11.5px;color:var(--white3);margin-top:12px;line-height:1.55}
+  .chart-wrap{height:260px;position:relative}
+  canvas{width:100%;height:100%}
+  footer{margin-top:30px;font-size:11px;color:var(--white3);line-height:1.7;border-top:1px solid var(--line);padding-top:16px}
+  .legend{display:flex;gap:18px;font-size:11px;color:var(--white2);margin-bottom:6px}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .dot{width:10px;height:3px;border-radius:2px;display:inline-block}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <div class="eyebrow">StorageIQ · Discovery Output</div>
+      <h1>Savings Calculator</h1>
+      <p class="sub">Model your reduction scenario. All inputs below are editable assumptions — adjust them to fit your tenant. Recoverable version copies move from SharePoint overage ($0.20/GB/mo) to ADLS cool ($0.003/GB/mo).</p>
+    </div>
+    <div class="badge">illustrative model</div>
+  </div>
+
+  <nav class="tabs">
+    <a href="siteexplorer.html">Site Explorer</a>
+    <a href="savings.html" class="active">Savings Calculator</a>
+  </nav>
+
+  <!-- INPUTS -->
+  <div class="sec"><span class="sec-tag">Inputs</span><span class="sec-title">Scenario parameters</span><span class="sec-rule"></span></div>
+  <div class="panel">
+    <div class="grid2">
+      <div>
+        <div class="grouplbl">Current state</div>
+        <div class="ctrl"><div class="lbl">Current storage used<small>Total across all sites (TB)</small></div><input type="range" id="sl-used" min="10" max="500" step="5" value="150"><div class="val" id="v-used">150 TB</div></div>
+        <div class="ctrl"><div class="lbl">Version overhead<small>Version copies beyond current (TB)</small></div><input type="range" id="sl-over" min="1" max="300" step="5" value="85"><div class="val" id="v-over">85 TB</div></div>
+        <div class="ctrl"><div class="lbl">Total licences (E3 + E5)<small>Determines free storage pool</small></div><input type="range" id="sl-lic" min="1000" max="100000" step="1000" value="15000"><div class="val" id="v-lic">15,000</div></div>
+        <div class="ctrl"><div class="lbl">Annual growth rate<small>Year-on-year content growth</small></div><input type="range" id="sl-growth" min="0" max="40" step="1" value="10"><div class="val" id="v-growth">10%</div></div>
+      </div>
+      <div>
+        <div class="grouplbl">Policy and pricing</div>
+        <div class="ctrl"><div class="lbl">Versions to keep per file<small>Current + N prior remain in SharePoint</small></div><input type="range" id="sl-keep" min="1" max="20" step="1" value="3"><div class="val" id="v-keep">3</div></div>
+        <div class="ctrl"><div class="lbl">% of overhead recoverable<small>Share of version copies safe to offload</small></div><input type="range" id="sl-rec" min="10" max="100" step="5" value="65"><div class="val" id="v-rec">65%</div></div>
+        <div class="ctrl"><div class="lbl">SharePoint overage rate<small>$/GB/mo · MS list $0.20, EA $0.12–0.18</small></div><input type="range" id="sl-sprate" min="0.05" max="0.25" step="0.01" value="0.15"><div class="val" id="v-sprate">$0.20</div></div>
+        <div class="ctrl"><div class="lbl">ADLS cool tier rate<small>$/GB/mo · fixed reference</small></div><input type="range" id="sl-adls" min="0.001" max="0.02" step="0.001" value="0.003"><div class="val" id="v-adls">$0.003</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- OUTPUT -->
+  <div class="sec"><span class="sec-tag">Output</span><span class="sec-title">Savings breakdown</span><span class="sec-rule"></span></div>
+  <div class="g4">
+    <div class="kpi" style="--tile-c:var(--blue)"><div class="tile-lbl">Free pool</div><div class="tile-val c-blue" id="k-pool">—</div><div class="tile-sub">1 TB + 10 GB × licences</div></div>
+    <div class="kpi" id="k-gap-tile" style="--tile-c:var(--green)"><div class="tile-lbl">Headroom / Overage</div><div class="tile-val" id="k-gap">—</div><div class="tile-sub" id="k-gap-sub">vs free pool</div></div>
+    <div class="kpi" style="--tile-c:var(--gold)"><div class="tile-lbl">Recoverable now</div><div class="tile-val c-gold" id="k-rec">—</div><div class="tile-sub">version copies offloadable</div></div>
+    <div class="kpi" style="--tile-c:var(--green)"><div class="tile-lbl">Annual saving</div><div class="tile-val c-green" id="k-save">—</div><div class="tile-sub">overage avoided − ADLS cost</div></div>
+  </div>
+
+  <div class="panel">
+    <table>
+      <thead><tr><th>Scenario</th><th>Year 1</th><th>Year 2</th><th>Year 3</th><th>3-yr total</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div class="anno" id="tbl-anno">—</div>
+  </div>
+
+  <div class="sec"><span class="sec-tag">Projection</span><span class="sec-title">36-month cumulative cost trajectory</span><span class="sec-rule"></span></div>
+  <div class="panel">
+    <div class="legend"><span><i class="dot" style="background:var(--red)"></i>Keep all versions in SharePoint</span><span><i class="dot" style="background:var(--green)"></i>Offload recoverable to ADLS</span></div>
+    <div class="chart-wrap"><canvas id="chart"></canvas></div>
+    <div class="anno" id="chart-anno">—</div>
+  </div>
+
+  <footer>
+    SP Extra File Storage: default $0.15/GB/mo (M365 Admin Centre) · ADLS Gen2 cool LRS: $0.003/GB/mo (Azure, East US, 2026) · E3/E5 pool: 1 TB + 10 GB × assigned licence.<br>
+    Illustrative model — all inputs are editable assumptions. Recoverable = version overhead × your recoverable-% assumption.
+  </footer>
+</div>
+
+<script>
+'use strict';
+const gel=id=>document.getElementById(id);
+const comma=n=>Math.round(n).toLocaleString();
+const fmtTB=gb=>{const t=gb/1024;return t>=100?comma(t)+' TB':(t>=10?t.toFixed(1):t.toFixed(2))+' TB';};
+const fmtC=n=>{n=Math.abs(n);if(n>=1e6)return '$'+(n/1e6).toFixed(2)+'M';if(n>=1000)return '$'+comma(n/1000)+'K';return '$'+Math.round(n);};
+
+function draw(spSeries,offSeries){
+  const c=gel('chart'),dpr=window.devicePixelRatio||1;
+  const w=c.clientWidth,h=c.clientHeight;c.width=w*dpr;c.height=h*dpr;
+  const x=c.getContext('2d');x.scale(dpr,dpr);x.clearRect(0,0,w,h);
+  const pad={l:56,r:14,t:14,b:24};
+  const max=Math.max(spSeries[spSeries.length-1],offSeries[offSeries.length-1])*1.08||1;
+  const px=i=>pad.l+(w-pad.l-pad.r)*i/(spSeries.length-1);
+  const py=v=>h-pad.b-(h-pad.t-pad.b)*v/max;
+  x.strokeStyle='#26314a';x.fillStyle='#8993ac';x.font='10px sans-serif';x.lineWidth=1;
+  for(let g=0;g<=4;g++){const v=max*g/4,yy=py(v);x.beginPath();x.moveTo(pad.l,yy);x.lineTo(w-pad.r,yy);x.stroke();x.textAlign='right';x.fillText(fmtC(v),pad.l-8,yy+3);}
+  x.textAlign='center';[0,12,24,36].forEach(m=>x.fillText('M'+m,px(m),h-8));
+  const line=(s,col,fill)=>{x.beginPath();s.forEach((v,i)=>{i?x.lineTo(px(i),py(v)):x.moveTo(px(i),py(v));});
+    if(fill){x.lineTo(px(s.length-1),py(0));x.lineTo(px(0),py(0));x.closePath();x.fillStyle=fill;x.fill();x.beginPath();s.forEach((v,i)=>{i?x.lineTo(px(i),py(v)):x.moveTo(px(i),py(v));});}
+    x.strokeStyle=col;x.lineWidth=2;x.stroke();};
+  line(spSeries,'#e2554f','rgba(226,85,79,.08)');
+  line(offSeries,'#3fbf83','rgba(63,191,131,.10)');
+}
+
+function recompute(){
+  const used=+gel('sl-used').value, over=+gel('sl-over').value, lic=+gel('sl-lic').value,
+        growth=+gel('sl-growth').value/100, keep=+gel('sl-keep').value, recpct=+gel('sl-rec').value/100,
+        sprate=+gel('sl-sprate').value, adls=+gel('sl-adls').value;
+  gel('v-used').textContent=used+' TB'; gel('v-over').textContent=over+' TB';
+  gel('v-lic').textContent=comma(lic); gel('v-growth').textContent=(growth*100).toFixed(0)+'%';
+  gel('v-keep').textContent=keep; gel('v-rec').textContent=(recpct*100).toFixed(0)+'%';
+  gel('v-sprate').textContent='$'+sprate.toFixed(2); gel('v-adls').textContent='$'+adls.toFixed(3);
+
+  const poolTB=1+0.01*lic;
+  const overGB=over*1024;
+  const gapTB=used-poolTB;
+  const recGB=overGB*recpct;
+
+  gel('k-pool').textContent=poolTB>=10?comma(poolTB)+' TB':poolTB.toFixed(1)+' TB';
+  const gt=gel('k-gap-tile');
+  if(gapTB>0){gel('k-gap').textContent='+'+ (gapTB>=10?comma(gapTB):gapTB.toFixed(1))+' TB';gel('k-gap').className='tile-val c-red';gel('k-gap-sub').textContent='over free pool → billed';gt.style.setProperty('--tile-c','var(--red)');}
+  else{gel('k-gap').textContent=(Math.abs(gapTB)>=10?comma(Math.abs(gapTB)):Math.abs(gapTB).toFixed(1))+' TB';gel('k-gap').className='tile-val c-green';gel('k-gap-sub').textContent='headroom under pool';gt.style.setProperty('--tile-c','var(--green)');}
+  gel('k-rec').textContent=fmtTB(recGB);
+
+  const annSave=recGB*(sprate-adls)*12;
+  gel('k-save').textContent=fmtC(annSave);
+
+  const overageGB=y=>Math.max(0,(used*Math.pow(1+growth,y))*1024 - poolTB*1024);
+  let yr=[];
+  for(let n=1;n<=3;n++){
+    const ovg=overageGB(n);
+    const costKeep=ovg*sprate*12;
+    const recThisYr=Math.min(recGB*Math.pow(1+growth,n-1),ovg);
+    const costOff=(ovg-recThisYr)*sprate*12 + recThisYr*adls*12;
+    yr.push({keep:costKeep,off:costOff,save:costKeep-costOff});
+  }
+  gel('tbody').innerHTML=
+    '<tr><td>Keep all versions (SharePoint)</td><td>'+fmtC(yr[0].keep)+'</td><td>'+fmtC(yr[1].keep)+'</td><td>'+fmtC(yr[2].keep)+'</td><td>'+fmtC(yr[0].keep+yr[1].keep+yr[2].keep)+'</td></tr>'+
+    '<tr><td>Offload recoverable to ADLS</td><td>'+fmtC(yr[0].off)+'</td><td>'+fmtC(yr[1].off)+'</td><td>'+fmtC(yr[2].off)+'</td><td>'+fmtC(yr[0].off+yr[1].off+yr[2].off)+'</td></tr>'+
+    '<tr style="color:var(--green)"><td><b>Net saving</b></td><td>'+fmtC(yr[0].save)+'</td><td>'+fmtC(yr[1].save)+'</td><td>'+fmtC(yr[2].save)+'</td><td><b>'+fmtC(yr[0].save+yr[1].save+yr[2].save)+'</b></td></tr>';
+  const tot3=yr[0].save+yr[1].save+yr[2].save;
+  gel('tbl-anno').textContent='Over 3 years, offloading '+ (recpct*100).toFixed(0)+'% of the '+fmtTB(overGB)+' version overhead to ADLS avoids ~'+fmtC(tot3)+' in SharePoint overage — at storage growing '+(growth*100).toFixed(0)+'%/yr.';
+
+  const sp=[],off=[];let cs=0,co=0;
+  for(let m=0;m<=36;m++){
+    const y=m/12;const ovg=overageGB(y);
+    const recNow=Math.min(recGB*Math.pow(1+growth,y),ovg);
+    cs+=ovg*sprate; co+=(ovg-recNow)*sprate + recNow*adls;
+    sp.push(cs);off.push(co);
+  }
+  draw(sp,off);
+  gel('chart-anno').textContent='By month 36, keeping everything in SharePoint costs ~'+fmtC(sp[36])+' cumulative vs ~'+fmtC(off[36])+' with offload — a ~'+fmtC(sp[36]-off[36])+' gap.';
+}
+
+document.querySelectorAll('input[type=range]').forEach(el=>el.addEventListener('input',recompute));
+window.addEventListener('resize',recompute);
+recompute();
+</script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+# --- secrets: never commit ---
+local.settings.json
+creds.json
+*.pfx
+*.cer
+.env
+*.publishsettings
+
+# --- python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.venv-test/
+.pytest_cache/
+
+# --- node / spfx ---
+node_modules/
+frontend/lib/
+frontend/temp/
+frontend/release/
+frontend/solution/
+*.log
+
+# --- azure local emulator ---
+__azurite_db*.json
+__blobstorage__/
+__queuestorage__/
+
+# --- scan output ---
+tools/verification/*.json
+!tools/verification/creds.example.json
+tools/verification/*.log
+.adls_conn.txt
+.adls_name.txt
+.secrets/

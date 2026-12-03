@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+out/
+out_real/
+out_test/
+.venv/
+creds.json
+.adls_conn.txt
+.adls_name.txt
+.poc_acr.txt
+*.log

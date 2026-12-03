@@ -1,0 +1,21 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "python",
+
+    "TENANT_ID": "<entra tenant id>",
+    "CLIENT_ID": "<app registration client id>",
+    "CLIENT_SECRET": "<client secret>",
+
+    "STORAGE_CONN_STRING": "<ADLS Gen2 connection string>",
+
+    "SHAREPOINT_HOSTNAME": "<tenant>.sharepoint.com",
+    "SHAREPOINT_SITE_PATH": "/sites/<site>",
+    "SHAREPOINT_DRIVE_ID": "<drive id>",
+    "TARGET_FOLDER": "archive",
+
+    "INTELLIGENCE_API_URL": "https://<intelligence-app>.azurewebsites.net/api",
+    "LICENCE_KEY": "<licence key>"
+  }
+}

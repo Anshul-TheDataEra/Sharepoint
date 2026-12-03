@@ -1,0 +1,5 @@
+{
+  "TENANT_ID": "<entra tenant id>",
+  "CLIENT_ID": "<app registration client id>",
+  "CLIENT_SECRET": "<client secret>"
+}
