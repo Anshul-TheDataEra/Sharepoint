@@ -264,8 +264,16 @@ async def api_unarchive(body: dict = Body(...)):
     if not body.get("archive_dir"):
         raise HTTPException(400, "need 'archive_dir'")
     from scanner import archive
-    return await _run(archive.unarchive_file, body["archive_dir"],
-                      body.get("rebuild_history", True))
+    res = await _run(archive.unarchive_file, body["archive_dir"],
+                     body.get("rebuild_history", True))
+    # On success, put the file's version overhead back on the dashboard IN PLACE
+    # (restoring the file returns its overhead to SharePoint) — no re-scan needed.
+    if isinstance(res, dict) and res.get("status") == "ok" and body.get("site"):
+        try:
+            await _run(_reflect_unarchive, body["site"], body.get("path"))
+        except Exception:
+            log.exception("post-unarchive dashboard update failed (non-fatal)")
+    return res
 
 
 @app.post("/api/restoreversion")
@@ -390,6 +398,11 @@ def _reflect_archive(site, path):
     for f in files:
         if f.get("path") == path:
             freed_gb = f.get("overGB", 0) or 0
+            # remember what we freed + the version count so unarchive can put it
+            # back on the dashboard without a re-scan (overhead returns to
+            # SharePoint when the file is restored).
+            f["_archivedOverGB"] = freed_gb
+            f["_archivedVersions"] = f.get("versions", 1) or 1
             # keep current only: no recoverable overhead left, 1 version live
             f["overGB"] = 0.0
             f["versions"] = 1
@@ -408,6 +421,45 @@ def _reflect_archive(site, path):
             if s.get("webUrl") == site_key:
                 s["versionsGB"] = max(0.0, round((s.get("versionsGB", 0) or 0) - freed_gb, 5))
                 s["totalWithVerGB"] = max(0.0, round((s.get("totalWithVerGB", 0) or 0) - freed_gb, 5))
+                break
+        adls.put_json("sites.json", sj)
+
+
+def _reflect_unarchive(site, path):
+    """After a successful unarchive, undo _reflect_archive: the file's version
+    overhead returns to SharePoint, so put it back on the dashboard in place (no
+    re-scan). Restores overGB + version count from the values _reflect_archive
+    saved, and adds the overhead back to the site totals in sites.json."""
+    from scanner import adls
+    if not site or not path:
+        return
+    site_key = site.replace("https://", "").replace("http://", "").strip("/")
+
+    tree = adls.get_json("tree.json", default={})
+    files = tree.get(site_key) or []
+    restored_gb = 0.0
+    for f in files:
+        if f.get("path") == path:
+            restored_gb = f.get("_archivedOverGB", 0) or 0
+            f["overGB"] = restored_gb
+            f["versions"] = f.get("_archivedVersions", f.get("versions", 1)) or 1
+            f["totGB"] = round(((f.get("curMB", 0) or 0) / 1000.0) + restored_gb, 5)
+            f["archived"] = False
+            f.pop("_archivedOverGB", None)
+            f.pop("_archivedVersions", None)
+            break
+    if restored_gb:
+        tree[site_key] = files
+        adls.put_json("tree.json", tree)
+        _TREE_CACHE["data"] = tree   # keep cache in step
+
+        # add the overhead back to the site's totals in sites.json
+        sj = adls.get_json("sites.json",
+                           default={"sites": [], "generatedBy": "storageiq-scanner"})
+        for s in sj.get("sites", []):
+            if s.get("webUrl") == site_key:
+                s["versionsGB"] = round((s.get("versionsGB", 0) or 0) + restored_gb, 5)
+                s["totalWithVerGB"] = round((s.get("totalWithVerGB", 0) or 0) + restored_gb, 5)
                 break
         adls.put_json("sites.json", sj)
 

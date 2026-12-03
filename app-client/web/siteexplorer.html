@@ -964,9 +964,13 @@ boot();
     if(!confirm('Unarchive this file with its FULL version history back into SharePoint?\n\nAll archived versions are replayed. Prior versions stay in ADLS as a backup.\n\nContinue?')) return;
     var stat=gel('arch-stat-'+fid), res=gel('arch-res-'+fid);
     stat.textContent='unarchiving…';
+    // pass site + path so the server can put the file's overhead back on the
+    // dashboard in place (restoring returns overhead to SharePoint).
+    var f=TREE_FILES[parseInt(fid.slice(1),10)]||{};
+    var site=gel('mig-site')?gel('mig-site').value:'';
     try{
-      var j=await (await fetch('api/unarchive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({archive_dir:dir})})).json();
-      if(j.status==='ok'){ stat.textContent='restored ✓'; res.innerHTML='Rebuilt <b>'+(j.versionsRebuilt||0)+'</b> versions + current. '+(j.restoredTo?'<a href="'+esc(j.restoredTo)+'" target="_blank" style="color:var(--gold)">open</a>':''); await loadArchived(); window.renderTree(); }
+      var j=await (await fetch('api/unarchive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({archive_dir:dir,site:site,path:f.path||''})})).json();
+      if(j.status==='ok'){ stat.textContent='restored ✓'; res.innerHTML='Rebuilt <b>'+(j.versionsRebuilt||0)+'</b> versions + current. '+(j.restoredTo?'<a href="'+esc(j.restoredTo)+'" target="_blank" style="color:var(--gold)">open</a>':''); await loadArchived(); if(typeof loadSite==='function'&&site){await loadSite(site);} window.renderTree(); }
       else { stat.textContent='error'; res.textContent=j.message||''; }
     }catch(e){ stat.textContent='failed'; }
   };
