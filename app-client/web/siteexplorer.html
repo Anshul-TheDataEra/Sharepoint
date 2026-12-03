@@ -970,7 +970,24 @@ boot();
     var site=gel('mig-site')?gel('mig-site').value:'';
     try{
       var j=await (await fetch('api/unarchive',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({archive_dir:dir,site:site,path:f.path||''})})).json();
-      if(j.status==='ok'){ stat.textContent='restored ✓'; res.innerHTML='Rebuilt <b>'+(j.versionsRebuilt||0)+'</b> versions + current. '+(j.restoredTo?'<a href="'+esc(j.restoredTo)+'" target="_blank" style="color:var(--gold)">open</a>':''); await loadArchived(); if(typeof loadSite==='function'&&site){await loadSite(site);} window.renderTree(); }
+      if(j.status==='ok'){ stat.textContent='restored ✓'; res.innerHTML='Rebuilt <b>'+(j.versionsRebuilt||0)+'</b> versions + current. '+(j.restoredTo?'<a href="'+esc(j.restoredTo)+'" target="_blank" style="color:var(--gold)">open</a>':'');
+        await loadArchived();
+        // bust the per-site cache so loadSite re-fetches the updated tree
+        // (server put the overhead back); otherwise we'd re-render stale data.
+        if(site){ delete TREE[site]; }
+        if(typeof loadSite==='function'&&site){await loadSite(site);} window.renderTree();
+        // refresh THIS file's detail panel in place so it shows the restored
+        // version count / overhead immediately, instead of the stale archived
+        // numbers. Find the file again by path (its index may have shifted after
+        // the tree reloaded) and re-open its panel.
+        try{
+          var np=f.path||'';
+          var nidx=-1;
+          for(var k=0;k<TREE_FILES.length;k++){ if(TREE_FILES[k] && TREE_FILES[k].path===np){ nidx=k; break; } }
+          var oldEl=gel('d'+fid); if(oldEl){ oldEl.style.display='none'; oldEl.innerHTML=''; }
+          if(nidx>=0){ var nfid='f'+nidx; var nel=gel('d'+nfid); if(nel){ toggleDetail(nfid); } }
+        }catch(_e){}
+      }
       else { stat.textContent='error'; res.textContent=j.message||''; }
     }catch(e){ stat.textContent='failed'; }
   };
@@ -1034,6 +1051,9 @@ boot();
           res.innerHTML='Would archive <b>'+(j.plan.wouldArchiveVersions||0)+'</b> versions · recover <b>'+sz(j.plan.versionBytes/1e9)+'</b>';
         } else {
           res.innerHTML=esc(j.message||'');
+          // remember this file's path BEFORE the tree re-renders (its index in
+          // TREE_FILES can shift), so we can re-open its detail panel after.
+          var _ap=(TREE_FILES[parseInt(fid.slice(1),10)]||{}).path||'';
           // the server updated tree.json + sites.json in place, so reload the
           // data: freed overhead + trimmed version count show immediately.
           var cs=gel('mig-site')?gel('mig-site').value:'';
@@ -1045,6 +1065,14 @@ boot();
           fillMigStats();
           if(cs){ await loadSite(cs); }
           window.renderTree();
+          // refresh THIS file's detail panel in place (freed overhead / trimmed
+          // version count) instead of leaving the stale pre-archive numbers.
+          try{
+            var aidx=-1;
+            for(var kk=0;kk<TREE_FILES.length;kk++){ if(TREE_FILES[kk] && TREE_FILES[kk].path===_ap){ aidx=kk; break; } }
+            var aold=gel('d'+fid); if(aold){ aold.style.display='none'; aold.innerHTML=''; }
+            if(aidx>=0){ var afid='f'+aidx; if(gel('d'+afid)){ toggleDetail(afid); } }
+          }catch(_e){}
         }
       } else { stat.textContent='error'; res.textContent=j.message||''; }
     }catch(e){ stat.textContent='failed'; }
