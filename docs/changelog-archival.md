@@ -3,6 +3,48 @@
 Short, dated record of the archival/unarchive behaviour so anyone picking up
 the repo knows *why* the code looks the way it does. Newest first.
 
+## 2026-12-03 — background site-level archival (no cap, stop, live progress)
+
+**Goal (owner).** Archiving a whole site must process EVERY file — no cap, no
+file skipped — and must run in the background so the UI stays usable and the
+always-on server keeps working through it. Throttling is waited out and retried;
+the user can stop it anytime.
+
+**Backend (`app-client/main.py`).**
+- `_run_archive_site_blocking(site_url, …)` — the driver. Surveys the site, then
+  loops **every** file (no 20/200 cap), archiving each via the proven
+  `archive.archive_file`, and reflects each archived file on the dashboard in
+  place (`_reflect_archive`) so the Migration view updates as it goes. Checks
+  `_arch_job["stop"]` before each file for a graceful stop.
+- Runs in its own single-thread executor (`_arch_executor`) so site archival
+  never competes with a scan.
+- Endpoints: `POST /archive/site/start` (kick off the background job),
+  `GET /archive/site/status` (live `{state, total, done, archived, failed,
+  current, throttle_waits, …}`), `POST /archive/site/stop` (sets the stop flag;
+  the driver finishes the current file, then stops — already-archived files stay
+  archived and reflected).
+- **No miss on throttling.** 429/503 are retried inside `archive.py`
+  (`_delete_version` honours `Retry-After`, backs off, retries up to 6×). A file
+  is only counted `failed` after retries are exhausted. `archive.THROTTLE_WAITS`
+  is a module counter the status endpoint surfaces so the UI can show
+  "waited on throttling N× (retrying, nothing skipped)".
+
+**UI (`app-client/web/siteexplorer.html`).** The Archival modal's
+"Archive whole site" button calls `/archive/site/start`, then shows a live
+progress bar (done/total, current file, archived/failed, throttle waits) by
+polling the status endpoint every ~2.5s. A **Stop** button calls
+`/archive/site/stop`. Progress resumes if the modal or page is reopened while a
+job is still running. On finish the tree + header tiles refresh without a
+re-scan.
+
+**Also (sync path).** The older `POST /api/archivesite` now reflects each
+archived file too and defaults its cap to 200 (overridable); the per-file result
+carries `path` so the reflect can find the file.
+
+**Known trade-off.** The driver is serial (one file at a time). Correct and
+throttle-safe, but a very large site takes a while — acceptable because it runs
+in the background on the always-on server. Parallelising is a later optimisation.
+
 ## 2026-12-03 — dashboard reflects archive/unarchive live; real header stats
 
 **Unarchive returns overhead to the dashboard (no re-scan).** Archiving a file
