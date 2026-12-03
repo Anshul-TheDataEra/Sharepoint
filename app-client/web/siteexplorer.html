@@ -1111,6 +1111,18 @@ boot();
         box.innerHTML='<div style="font-size:12px;margin-bottom:8px;color:var(--white2)">Considered <b>'+j.filesConsidered+'</b> files'+(j.warning?' · <span style="color:var(--amber)">'+esc(j.warning)+'</span>':'')+'</div>'+
           '<div class="tblwrap"><table><thead><tr><th>File</th><th class="num">Versions</th><th class="num">Recoverable</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
           (dry?'<div style="margin-top:10px;color:var(--white3);font-size:11.5px">Preview only — nothing moved. Real archival needs write permissions (Sites.ReadWrite.All).</div>':'');
+        // real run: the server reflected every archived file on the dashboard —
+        // reload the data so the tree + header tiles update without a re-scan.
+        if(!dry){
+          var rs=(gel('arch-site').value||'');
+          delete TREE[rs]; TREE_SUMMARY=null; DATA={sites:[]};
+          await loadArchived();
+          await loadSummary();
+          try{ DATA=await (await fetch('sites.json?t='+Date.now())).json(); sites=DATA.sites.map(function(s){var impact=s.storageGB>0?Math.round((s.versionsGB/s.storageGB)*100):0;return Object.assign({},s,{impact:impact,savings:s.versionsGB*(RATE_SP-RATE_ADLS),pctQuota:s.quotaGB?Math.round(s.versionsGB/s.quotaGB*100):0});}); }catch(e){}
+          fillMigStats();
+          if(gel('mig-site')&&gel('mig-site').value){ await loadSite(gel('mig-site').value); }
+          window.renderTree();
+        }
       } else { stat.textContent='error'; box.innerHTML='<span style="color:#e68b88">'+esc(j.message||'')+'</span>'; }
     }catch(e){ stat.textContent='failed'; }
   };

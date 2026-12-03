@@ -212,16 +212,32 @@ async def api_scansite(body: dict = Body(...)):
 
 @app.post("/api/archivesite")
 async def api_archivesite(body: dict = Body(...)):
-    """Site-level archival (loops file archival). dry_run defaults TRUE."""
+    """Site-level archival (loops file archival). dry_run defaults TRUE.
+
+    On a real (non-dry) run, every file that archived OK is reflected on the
+    dashboard in place (overhead zeroed, site totals reduced) just like the
+    single-file route, so the Migration view updates without a re-scan."""
     if not body.get("site"):
         raise HTTPException(400, "need 'site'")
     from scanner import endpoints
     dry = body.get("dry_run", True)
     if isinstance(dry, str):
         dry = dry.strip().lower() not in ("false", "0", "no")
-    return await _run(endpoints.archive_site, body["site"], bool(dry),
-                      body.get("min_size_mb", 0), body.get("max_files", 20),
-                      body.get("include_versions", True))
+    # default cap raised so a normal site finishes in one run; still capped so a
+    # huge site can't run unbounded (caller can override with max_files).
+    max_files = int(body.get("max_files", 200))
+    res = await _run(endpoints.archive_site, body["site"], bool(dry),
+                     body.get("min_size_mb", 0), max_files,
+                     body.get("include_versions", True))
+    # reflect each archived file on the dashboard (real runs only)
+    if not dry and isinstance(res, dict) and res.get("status") == "ok":
+        for r in res.get("results", []):
+            if r.get("result") == "ok" and r.get("path"):
+                try:
+                    await _run(_reflect_archive, body["site"], r.get("path"))
+                except Exception:
+                    log.exception("post-archive-site reflect failed (non-fatal)")
+    return res
 
 
 @app.get("/api/getarchive")

@@ -146,7 +146,8 @@ def archive_site(site_url, dry_run=True, min_size_mb=0, max_files=20, include_ve
         res = archive.archive_file(t["driveId"], t["itemId"], site_url,
                                    item_path=t["path"], dry_run=dry_run,
                                    include_versions=include_versions)
-        results.append({"name": t["name"], "result": res.get("status"),
+        results.append({"name": t["name"], "path": t.get("path"),
+                        "result": res.get("status"),
                         "state": res.get("state"), "archiveDir": res.get("archiveDir"),
                         "plan": res.get("plan")})
     return {"status": "ok", "dryRun": dry_run, "site": site_url,
