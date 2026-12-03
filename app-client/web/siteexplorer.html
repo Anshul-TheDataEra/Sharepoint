@@ -774,7 +774,18 @@ boot();
     } else {
       over=ss.reduce(function(a,s){return a+(s.overGB||0);},0);
     }
-    var archived=0;                       // no archival yet
+    // "Data archived to date" = overhead of files that are CURRENTLY archived
+    // (archived:true in the tree). _reflect_archive stashes each file's freed
+    // overhead in _archivedOverGB; sum it across every loaded site so the tile
+    // reflects real archived data instead of a hard-coded 0.
+    var archived=0;
+    try{
+      Object.keys(TREE||{}).forEach(function(st){
+        (TREE[st]||[]).forEach(function(f){
+          if(f && f.archived){ archived += (f._archivedOverGB || f.overGB || 0); }
+        });
+      });
+    }catch(_e){}
     var save = over*(RATE_SP-RATE_ADLS)*12;  // potential annual $ if offloaded
     var g=function(id){return document.getElementById(id);};
     if(g('mig-t-sites')) g('mig-t-sites').textContent=sites.length;

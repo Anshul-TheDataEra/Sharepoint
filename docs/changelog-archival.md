@@ -3,6 +3,37 @@
 Short, dated record of the archival/unarchive behaviour so anyone picking up
 the repo knows *why* the code looks the way it does. Newest first.
 
+## 2026-12-03 — dashboard reflects archive/unarchive live; real header stats
+
+**Unarchive returns overhead to the dashboard (no re-scan).** Archiving a file
+zeroes its overhead on the dashboard (`_reflect_archive`); the reverse was
+missing. Added `_reflect_unarchive` (`app-client/main.py`): on a successful
+`/api/unarchive` it restores the file's `overGB` + version count in `tree.json`
+and adds the overhead back to the site totals in `sites.json`, in place.
+`_reflect_archive` now stashes the freed overhead in `_archivedOverGB` so the
+unarchive can put the exact value back. The UI passes `site` + `path` to the
+unarchive call so the server knows which file to update.
+
+**Detail panel auto-refreshes after archive / unarchive.** The open file detail
+panel used to keep showing stale pre-action numbers. Two UI fixes
+(`app-client/web/siteexplorer.html`):
+- `loadSite()` cached each site; a post-unarchive reload re-rendered stale data.
+  The site cache (`TREE[site]`) is now busted before reloading.
+- After archive and after unarchive, the acted-on file's detail panel is
+  re-opened (found again by path, since its row index can shift when the tree
+  re-renders) so it shows the updated version count / overhead immediately.
+
+**Header tiles show real numbers.** The Migration-Progress header had a
+hard-coded `archived = 0`, so "Data archived to date", "% of overhead cleared"
+and the progress bar always read 0 even after archiving. `fillMigStats()` now
+sums `_archivedOverGB` (fallback `overGB`) across every file marked
+`archived:true` in the loaded tree, so the tiles, the percentage and the bar
+reflect what is actually archived.
+
+**Small-file size shows in KB.** `rollup.py` keeps 3 decimals on `curMB` so
+small files no longer round to `0.0 MB`; the detail panel shows KB for anything
+under 1 MiB (e.g. "35 KB") instead of a misleading "0.00 MiB".
+
 ## 2026-12-03 — clean version numbering + permission-card removed
 
 **Context.** Testing an archive/unarchive cycle on a live SharePoint file made
