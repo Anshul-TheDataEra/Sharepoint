@@ -887,6 +887,11 @@ boot();
     if(el.style.display!=='none'){ el.style.display='none'; el.innerHTML=''; return; }
     var f=TREE_FILES[parseInt(fid.slice(1),10)]; if(!f) return;
     var curMiB=(f.curMB*1e6/1048576);
+    // small files (tens of KB) show as "0.00 MiB" which looks empty — show KB
+    // when under 1 MiB so the real size is visible.
+    var curSizeStr=(curMiB>0 && curMiB<1)
+      ? (curMiB*1024).toFixed(0)+' KB'
+      : curMiB.toFixed(2)+' MiB';
     var perms=(f.permissions||[]);
     // Group grantees by what they can DO, so the same role (e.g. several
     // "owner" grants) appears once with every person/group listed under it —
@@ -912,7 +917,7 @@ boot();
     el.innerHTML =
       '<div class="dt-grid">'+
         '<div class="dt-card"><div class="dt-h">Storage</div>'+
-          '<div class="dt-kv"><span>Current size</span><b>'+curMiB.toFixed(2)+' MiB</b></div>'+
+          '<div class="dt-kv"><span>Current size</span><b>'+curSizeStr+'</b></div>'+
           '<div class="dt-kv"><span>Versions kept</span><b>'+f.versions+'</b></div>'+
           '<div class="dt-kv"><span>Total w/ versions</span><b>'+sz(f.totGB)+'</b></div>'+
           '<div class="dt-kv"><span>Recoverable overhead</span><b style="color:var(--green)">'+sz(f.overGB)+'</b></div>'+

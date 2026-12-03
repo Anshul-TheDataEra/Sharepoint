@@ -90,7 +90,9 @@ def rollup(out_dir, meta=None):
             a["versionBytes"] += over
             a["files"].append({
                 "name": rec.get("name", "")[:160],
-                "curMB": round(cur / 1_000_000, 1),
+                # keep 3 decimals so small files (tens of KB) don't round to 0.0;
+                # the dashboard shows KB for anything under ~1 MiB.
+                "curMB": round(cur / 1_000_000, 3),
                 "versions": nver,
                 "totGB": _bytes_to_gb(cur + over),
                 "overGB": _bytes_to_gb(over),
