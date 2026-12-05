@@ -55,6 +55,9 @@ app = FastAPI(title="StorageIQ Scanner + Dashboard", version="1.0.0")
 # (scan_core uses its own ThreadPoolExecutor for Graph $batch), so this outer
 # executor just keeps the blocking driver off the event loop.
 _executor = ThreadPoolExecutor(max_workers=1)
+# Separate pool for lightweight API calls (list_archived, listsites, etc.)
+# so they never queue behind a long-running scan.
+_api_executor = ThreadPoolExecutor(max_workers=2)
 
 # In-memory scan state. One scan per instance; if you scale out, move this to
 # the shared store (blob/Table) — see HANDOFF notes on multi-instance state.
@@ -88,6 +91,7 @@ _arch_job = {
 }
 # dedicated single-thread pool so archival never blocks (or is blocked by) a scan
 _arch_executor = ThreadPoolExecutor(max_workers=1)
+_arch_queue = []  # queued sites: [{"site":..., "min_size_mb":..., "include_versions":...}]
 
 
 def _run_scan_blocking(site_urls):
@@ -144,15 +148,11 @@ def _run_scan_blocking(site_urls):
 
 
 def _run_archive_site_blocking(site_url, min_size_mb=0, include_versions=True):
-    """Background driver: archive EVERY file on a site, one by one, with no cap.
-
-    - Surveys the site, then loops every file. A file with no version overhead
-      is a quick no-op inside archive_file.
-    - 429/503 throttling is handled inside archive.py (wait honouring Retry-After
-      + retry). We count how often that happened via a module hook so the UI can
-      show "waiting on throttling…". No file is skipped on throttling.
-    - After each file archives OK, reflect it on the dashboard in place.
-    - Checks _arch_job["stop"] before each file so the user can stop gracefully.
+    """Background driver — TWO-PHASE archival:
+      Phase 1: copy all files + versions to ADLS (no deletes from SharePoint).
+      Phase 2: batch-delete old versions from SharePoint for all archived files.
+    Separating phases avoids downloads and deletes competing for the same
+    Graph API quota, cutting throttle waits dramatically.
     """
     import datetime as _dt
     from scanner import endpoints, archive
@@ -162,9 +162,30 @@ def _run_archive_site_blocking(site_url, min_size_mb=0, include_versions=True):
                          error=None, stop=False,
                          started_at=_dt.datetime.utcnow().isoformat() + "Z",
                          finished_at=None)
+        _arch_job["current"] = "scanning site..."
+        log.info("archival: scanning %s", site_url)
         survey = endpoints.scan_site(site_url, min_size_mb=min_size_mb)
-        targets = survey.get("sample", [])
+        all_targets = survey.get("sample", [])
+        # Only archive files that have version overhead (>1 version in tree).
+        # Files with 1 version have no overhead — archiving them wastes time.
+        tree = _load_tree()
+        site_key = site_url.replace("https://", "").replace("http://", "").strip("/")
+        tree_files = {f.get("path"): f for f in (tree.get(site_key) or [])}
+        targets = []
+        for t in all_targets:
+            tf = tree_files.get(t.get("path"))
+            if tf and (tf.get("overGB", 0) or 0) > 0:
+                targets.append(t)
+            elif not tf:
+                targets.append(t)
         _arch_job["total"] = len(targets)
+        log.info("archival: scan found %d files, %d with overhead on %s",
+                 len(all_targets), len(targets), site_url)
+
+        # --- PHASE 1: copy everything to ADLS, no deletes ---
+        orig_recycle = os.environ.get("ARCHIVE_RECYCLE", "0")
+        os.environ["ARCHIVE_RECYCLE"] = "0"
+        archived_targets = []
         for t in targets:
             if _arch_job.get("stop"):
                 _arch_job["state"] = "stopping"
@@ -177,7 +198,7 @@ def _run_archive_site_blocking(site_url, min_size_mb=0, include_versions=True):
                     include_versions=include_versions)
                 if isinstance(res, dict) and res.get("status") == "ok":
                     _arch_job["archived"] += 1
-                    # reflect on the dashboard in place (overhead freed)
+                    archived_targets.append(t)
                     try:
                         _reflect_archive(site_url, t.get("path"))
                     except Exception:
@@ -189,6 +210,26 @@ def _run_archive_site_blocking(site_url, min_size_mb=0, include_versions=True):
                 _arch_job["failed"] += 1
             _arch_job["done"] += 1
             _arch_job["throttle_waits"] = getattr(archive, "THROTTLE_WAITS", 0)
+
+        # --- PHASE 2: batch-delete old versions from SharePoint ---
+        os.environ["ARCHIVE_RECYCLE"] = orig_recycle
+        if orig_recycle == "1" and archived_targets and not _arch_job.get("stop"):
+            _arch_job["current"] = "Phase 2: deleting old versions..."
+            for t in archived_targets:
+                if _arch_job.get("stop"):
+                    break
+                _arch_job["current"] = f"deleting versions: {t.get('name', '')}"
+                try:
+                    versions = archive._list_versions(t["driveId"], t["itemId"])
+                    newest = sorted(versions,
+                                    key=lambda v: v.get("lastModifiedDateTime", ""),
+                                    reverse=True)[:archive.KEEP_VERSIONS]
+                    keep_ids = [v.get("id") for v in newest]
+                    archive._trim_old_versions(t["driveId"], t["itemId"], keep_ids)
+                except Exception:
+                    log.exception("phase2 delete failed for %s", t.get("name"))
+                _arch_job["throttle_waits"] = getattr(archive, "THROTTLE_WAITS", 0)
+
         _arch_job["finished_at"] = _dt.datetime.utcnow().isoformat() + "Z"
         _arch_job["current"] = ""
         _arch_job["state"] = "done" if not _arch_job.get("stop") else "idle"
@@ -198,6 +239,12 @@ def _run_archive_site_blocking(site_url, min_size_mb=0, include_versions=True):
         log.exception("site archival driver failed")
         _arch_job.update(state="error", error=str(e),
                          finished_at=_dt.datetime.utcnow().isoformat() + "Z")
+    # process queued sites
+    if _arch_queue and not _arch_job.get("stop"):
+        nxt = _arch_queue.pop(0)
+        log.info("starting queued site: %s", nxt["site"])
+        _run_archive_site_blocking(nxt["site"], nxt.get("min_size_mb", 0),
+                                   nxt.get("include_versions", True))
 
 
 @app.post("/archive/site/start")
@@ -209,9 +256,19 @@ async def archive_site_start(body: dict = Body(default=None)):
     if not site:
         raise HTTPException(400, "need 'site'")
     if _arch_job["state"] in ("running", "stopping"):
-        raise HTTPException(409, "a site archival is already running")
+        _arch_queue.append({"site": site, "min_size_mb": body.get("min_size_mb", 0),
+                            "include_versions": body.get("include_versions", True)})
+        return {"queued": True, "site": site, "position": len(_arch_queue),
+                "message": f"queued behind current job ({_arch_job.get('site', '')}). "
+                           f"Will start automatically when current finishes."}
+    def _safe_run(site_url, min_mb, inc_ver):
+        try:
+            _run_archive_site_blocking(site_url, min_mb, inc_ver)
+        except Exception as e:
+            log.exception("archival executor thread crashed")
+            _arch_job.update(state="error", error=f"thread crash: {e}")
     loop = asyncio.get_running_loop()
-    loop.run_in_executor(_arch_executor, _run_archive_site_blocking,
+    loop.run_in_executor(_arch_executor, _safe_run,
                          site, body.get("min_size_mb", 0),
                          body.get("include_versions", True))
     return {"started": True, "site": site}
@@ -219,7 +276,9 @@ async def archive_site_start(body: dict = Body(default=None)):
 
 @app.get("/archive/site/status")
 async def archive_site_status():
-    return dict(_arch_job)
+    out = dict(_arch_job)
+    out["queue"] = [q["site"] for q in _arch_queue]
+    return out
 
 
 @app.post("/archive/site/stop")
@@ -275,7 +334,7 @@ async def archive_file_route(body: dict = Body(...)):
     loop = asyncio.get_running_loop()
     from scanner import archive
     try:
-        res = await loop.run_in_executor(_executor, lambda: archive.archive_file(
+        res = await loop.run_in_executor(_api_executor, lambda: archive.archive_file(
             body["drive_id"], body["item_id"], body["site"],
             item_path=body.get("path"), dry_run=False,
             include_versions=body.get("include_versions", True)))
@@ -305,7 +364,16 @@ async def archive_file_route(body: dict = Body(...)):
 # ---------------------------------------------------------------------------
 async def _run(fn, *a, **k):
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(_executor, lambda: fn(*a, **k))
+    return await loop.run_in_executor(_api_executor, lambda: fn(*a, **k))
+
+
+@app.get("/listversions")
+async def api_listversions(file_name: str = "", site_url: str = ""):
+    """Merged version list: live SharePoint + archived ADLS."""
+    if not file_name:
+        raise HTTPException(400, "file_name required")
+    from scanner import endpoints
+    return await _run(endpoints.list_versions, file_name, site_url or None)
 
 
 @app.get("/api/listsites")
@@ -601,6 +669,8 @@ async def tree_summary():
     downloading the full (tens-of-MB) tree."""
     def _build():
         tree = _load_tree()
+        total_archived_gb = 0.0
+        total_archived_files = 0
         sites = []
         for site, files in (tree or {}).items():
             n = 0
@@ -609,9 +679,13 @@ async def tree_summary():
                 if (f.get("overGB", 0) or 0) > 0 or (f.get("versions", 0) or 0) > 1:
                     n += 1
                 over += f.get("overGB", 0) or 0
+                if f.get("archived"):
+                    total_archived_files += 1
+                    total_archived_gb += f.get("_archivedOverGB", 0) or 0
             sites.append({"site": site, "filesWithOverhead": n,
                           "overGB": round(over, 5), "totalFiles": len(files)})
-        return {"sites": sites}
+        return {"sites": sites, "archivedGB": round(total_archived_gb, 5),
+                "archivedFiles": total_archived_files}
     return JSONResponse(await _run(_build))
 
 

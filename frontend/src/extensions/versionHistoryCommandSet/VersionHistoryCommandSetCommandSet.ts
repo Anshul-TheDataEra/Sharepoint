@@ -28,7 +28,7 @@ const LOG_SOURCE: string = 'VersionHistoryCommandSetCommandSet';
 // than an inline blob/iframe inside SharePoint — avoids SharePoint Online's
 // page CSP, which blocks the dashboard's inline scripts + Chart.js.
 // Override via the costIntelligenceUrl ClientSideComponentProperties value.
-const DEFAULT_COST_INTELLIGENCE_URL: string = 'https://dataeraarchive2026.z9.web.core.windows.net/';
+const DEFAULT_COST_INTELLIGENCE_URL: string = 'https://storageiq-client.azurewebsites.net/siteexplorer.html';
 
 export default class VersionHistoryCommandSetCommandSet extends BaseListViewCommandSet<IVersionHistoryCommandSetCommandSetProperties> {
 

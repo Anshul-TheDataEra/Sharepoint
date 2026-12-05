@@ -1,4 +1,4 @@
-# StorageIQ — Current State (2026-12-03)
+# StorageIQ — Current State (2026-12-05)
 
 Latest state. Supersedes HANDOFF.md where they differ (HANDOFF.md is the
 2026-12-01 baseline; read it for deep background on the archival engine design,
@@ -14,7 +14,7 @@ Two deployed apps + one SharePoint package:
 |---|---|---|
 | **Client app** (scanner + dashboard + archival) | POC Azure, B1 always-on | `https://storageiq-client.azurewebsites.net` |
 | **Server app** (intelligence / savings math, IP) | DataeraGRC Azure, B1 | `https://storageiq-intel-in.azurewebsites.net` |
-| **.sppkg** (SPFx, rebuilt with new URLs) | local, ready to upload | `F:\StorageIQ-SharePoint\frontend\sharepoint\solution\sp-version-archival.sppkg` (347 KB) |
+| **.sppkg** (SPFx, rebuilt with new URLs) | local, ready to upload | `frontend/dist/sp-version-archival.sppkg` (356 KB) |
 
 ### Client app = one FastAPI, async, holds everything
 `app-client/` — `main.py` (routes), `scanner/` (scan_core, rollup, adls, archive, endpoints).
@@ -24,12 +24,14 @@ Routes:
 - Scan: `POST /scan/start` (body `{sites:[...]}` = individual scan; none = whole), `GET /scan/status`
 - Dashboard data: `GET /sites.json`, `/allfiles.json`, `/tree.json`, `/siteexplorer.html`
 - Archival: `POST /archive/dryrun`, `/archive/file`, `/api/archivesite`, `GET /api/listsites`, `POST /api/scansite`, `GET /api/getarchive`, `POST /api/restorefile`, `GET /api/permissions?drive_id=&item_id=`
+- Versions: `GET /listversions?file_name=&site_url=` — merged view of live SharePoint + archived ADLS versions
 
 ---
 
-## Archival — WORKING (full cycle verified 2026-12-03)
+## Archival — WORKING (full cycle verified 2026-12-03, LEDrOEM batch 2026-12-04)
 
 Write permissions are GRANTED. Full archive + restore tested on a real file.
+Streaming archival (64 MB chunks) deployed for large files (280 MB – 2 GB).
 
 **ADLS layout (hierarchical — the user's requirement):**
 ```
@@ -52,6 +54,24 @@ Restore: upload current back → re-apply permissions → state Restored.
 **Verified test:** IR_Application_Scouting_Sheet.xlsx (OSRAM/AppSco) — archived to ADLS (current + 1 version + metadata), original went 404 (recycled), restored back successfully.
 
 **STILL TO DO on deployed app:** set `ARCHIVE_RECYCLE=1` app setting on `storageiq-client` so the dashboard's Archive/Restore buttons do the real thing (right now the deployed app copies+verifies but does not recycle). The code is deployed; only the flag is off.
+
+### LEDrOEM batch archival (2026-12-04)
+
+27 files with version overhead (`overGB > 0`) were targeted for archival on the LEDrOEM site (`w7wmf0cp.sharepoint.com/sites/LEDrOEM`). Files sorted ascending by `overGB × versions` (smallest first).
+
+- **8 small files** (0 GB overhead, xlsx/doc/STEP): all archived successfully (SourceRecycled)
+- **6 of 7 × 280 MB files**: archived successfully with streaming
+- **Large files (560 MB – 2 GB)**: some failed due to timeout or container OOM; streaming chunks help but `ARCHIVE_WORKERS=1` is needed to stay within B2's 3.5 GB RAM
+
+### Streaming archival (memory-safe large files)
+
+Deployed to handle files up to ~2 GB within the B2 container's 3.5 GB RAM limit:
+
+- **Download**: `requests.get(..., stream=True)` → 64 MB chunks from Graph API
+- **Upload**: ADLS `create_file()` → `append_data(chunk)` → `flush_data(total)` — constant memory
+- **Verification**: read-back in chunks, SHA-256 compared
+- **`ARCHIVE_WORKERS=1`**: reduced from 8 to prevent parallel version downloads from OOM
+- **`gc.collect()`** after each version download to reclaim memory immediately
 
 ---
 
@@ -87,25 +107,31 @@ file's `versions` where >0). Size/overhead are correct and unaffected.
 
 ---
 
-## Dashboard UI (Migration Progress tab)
+## Dashboard UI (Site Explorer + Migration Progress)
 
 - Top-right **"Archival ▾"** button → modal: select site → Preview / Archive site (with confirm()).
 - Folder hierarchy (from tree.json) — expandable, Chinese/Unicode folder names OK.
-- File **⋮** → detail panel: Storage (smart units — KiB/MiB/GiB auto), Ownership (created/by/modified/path), Access (permissions grouped by role, no color, 👥 group / 👤 person), Archival (Preview / Archive this file, with confirm()).
+- File **⋮** → detail panel: Storage (smart units — KiB/MiB/GiB auto), Ownership (created/by/modified/path), Archival (Preview / Archive this file, with confirm()).
 - Permissions load on-demand per file (scan is permission-free for speed).
 - Binary units throughout (GiB/MiB/KiB).
 - `tree.json` is ~27 MB with OSRAM — dashboard load is a bit slow; lazy-load per site is a future improvement.
+
+### Pricing changes (2026-12-04)
+
+- **GiB-based savings**: all dollar figures now use GiB (binary) instead of GB (decimal). Conversion factor `GB2GiB = 1e9/1073741824 ≈ 0.9313`. This makes numbers ~7% lower — e.g. $94 → ~$88.
+- **"Savings Calculation" breakdown boxes** removed from both Site Explorer and Migration Progress tabs (user decision — deemed unnecessary detail).
+- **Formula**: `Recoverable/yr = version overhead (GiB) × ($0.15 − $0.003)/GiB/mo × 12`
 
 ---
 
 ## .sppkg (SPFx) — rebuilt, ready to deploy
 
 - All old URLs replaced with `https://storageiq-client.azurewebsites.net` (5 TS files + elements.xml + ClientSideInstance.xml). 0 old URLs remain.
-- Rebuilt with **portable Node 18** at `C:\node18` (machine has Node 24; SPFx 1.18.2 needs 16/18). `npm install` + `gulp bundle --ship` + `gulp package-solution --ship`.
-- Result: `sp-version-archival.sppkg` 347 KB (was 355 KB — only URLs changed, confirms no logic change).
+- **Cost Intelligence button** now points to `https://storageiq-client.azurewebsites.net/siteexplorer.html` (was `dataeraarchive2026.z9.web.core.windows.net`).
+- Result: `sp-version-archival.sppkg` 356 KB in `frontend/dist/`.
 - **TO DO:** upload to `/sites/appcatalog` → Replace It → Deploy. `azureFuncBase` is also a property-pane field, so an admin can override the URL per web without a rebuild.
 
-To rebuild again: `$env:PATH="C:\node18;"+$env:PATH; cd frontend; C:\node18\npm.cmd install; C:\node18\node.exe node_modules\gulp\bin\gulp.js bundle --ship; ...package-solution --ship`.
+To rebuild: `cd frontend && npm install && npx gulp bundle --ship && npx gulp package-solution --ship` (needs Node 16 or 18; machine has Node 24, `npm install` succeeds but gulp may need version compat).
 
 ---
 
@@ -123,9 +149,11 @@ To rebuild again: `$env:PATH="C:\node18;"+$env:PATH; cd frontend; C:\node18\npm.
 ## Open items
 
 1. Set `ARCHIVE_RECYCLE=1` on deployed client app (archival real from dashboard).
-2. Deploy `.sppkg` to App Catalog.
+2. Deploy `.sppkg` to App Catalog (356 KB, `frontend/dist/sp-version-archival.sppkg`).
 3. Version-count fix into dashboard (re-scan or tree.json patch).
 4. Dashboard lazy-load (27 MB tree is slow).
 5. IP split: archival logic is in the client app (Option B1, fine for POC). For a real third-party client, move the archival DECISION to the server (Option B2) so the logic never ships — see [[ip-protection-split]].
 6. Retention/legal-hold check before bulk archive (a file under hold can't be recycled).
 7. Site-level archival is capped at `max_files` (synchronous, 230s gateway limit) — a real site needs a durable/batched orchestrator.
+8. LEDrOEM large files (560 MB – 2 GB): some still failing — may need longer timeout or retry logic.
+9. Redirect at `dataeraarchive2026.z9.web.core.windows.net` → `storageiq-client.azurewebsites.net/siteexplorer.html` is live. Old Executive Summary page preserved at `/report.html`.

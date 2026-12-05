@@ -3,6 +3,50 @@
 Short, dated record of the archival/unarchive behaviour so anyone picking up
 the repo knows *why* the code looks the way it does. Newest first.
 
+## 2026-12-04 — streaming archival, GiB pricing, listversions endpoint, URL redirect
+
+**Streaming archival for large files (`app-client/scanner/archive.py`).**
+Files up to ~2 GB can now be archived within the B2 container's 3.5 GB RAM. The
+current-file download uses `requests.get(stream=True)` with 64 MB chunks, piped
+directly to ADLS via `create_file()` → `append_data()` → `flush_data()`. SHA-256
+is computed incrementally during the stream. Verification reads back in chunks.
+`ARCHIVE_WORKERS` reduced from 8 to 1 to prevent parallel version downloads from
+OOM. `gc.collect()` added after each version download.
+
+**GiB-based savings (`app-client/web/siteexplorer.html`).**
+All dollar savings figures now use GiB (binary) instead of GB (decimal), applying
+conversion factor `GB2GiB ≈ 0.9313`. "Savings Calculation" breakdown boxes
+removed from both Site Explorer and Migration Progress tabs.
+
+**`/listversions` endpoint (`app-client/main.py`, `scanner/endpoints.py`).**
+Ported from the backend Azure Functions app. Returns merged view of live
+SharePoint versions + archived ADLS versions for a file. Accepts `file_name`
+(required) and optional `site_url`. Uses Graph search API to find files across
+sites when no site_url given. Frontend SPFx `VersionPanel.tsx` calls this to
+show archived version history.
+
+**URL redirect and sppkg update.**
+- `dataeraarchive2026.z9.web.core.windows.net` (Azure Static Website) now
+  redirects to `storageiq-client.azurewebsites.net/siteexplorer.html`. Old
+  Executive Summary preserved at `/report.html`.
+- sppkg rebuilt with Cost Intelligence button pointing to
+  `storageiq-client.azurewebsites.net/siteexplorer.html` (was
+  `dataeraarchive2026.z9.web.core.windows.net`).
+
+**Overhead filter fix (`app-client/main.py`).**
+Site archival target selection changed from `versions > 1` to `overGB > 0`.
+LEDrOEM's tree.json has `versions=1` but `overGB > 0` for files with version
+overhead — the old filter selected 0 files.
+
+**LEDrOEM batch archival.**
+27 files sorted ascending by `overGB × versions`. 14 of 27 successfully archived
+(all 8 small files + 6 of 7 × 280 MB files). Large files (560 MB+) partially
+failing due to timeout.
+
+**`/archive/file` executor fix.**
+Changed from `_executor` (1 thread, occupied by scan) to `_api_executor`
+(2 threads) so file archival doesn't hang when a scan is running.
+
 ## 2026-12-03 — background site-level archival (no cap, stop, live progress)
 
 **Goal (owner).** Archiving a whole site must process EVERY file — no cap, no

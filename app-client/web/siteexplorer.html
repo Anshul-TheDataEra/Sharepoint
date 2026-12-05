@@ -219,7 +219,7 @@
 
   <div id="tab-explorer">
   <div class="tiles" id="tiles"></div>
-  <div class="calc-note"><b>How Recoverable / year is calculated:</b> &nbsp;<code>Recoverable/yr = version&nbsp;overhead&nbsp;(GB, current&nbsp;only) × ($0.15&nbsp;−&nbsp;$0.003)/GB/mo × 12</code> &nbsp;— the cost avoided by moving every prior version copy from SharePoint overage ($0.15/GB/mo) to ADLS cool tier ($0.003/GB/mo), keeping only the current version live.</div>
+  <div class="calc-note"><b>How Recoverable / year is calculated:</b> &nbsp;<code>Recoverable/yr = version&nbsp;overhead&nbsp;(GiB) × ($0.15&nbsp;−&nbsp;$0.003)/GiB/mo × 12</code> &nbsp;— the cost avoided by moving every prior version copy from SharePoint overage ($0.15/GiB/mo) to ADLS cool tier ($0.003/GiB/mo), keeping only the current version live.</div>
 
   <div class="panel">
     <div class="panel-head">
@@ -521,7 +521,7 @@ function renderTiles(){
     <div class="tile" style="--tile-c:var(--amber)"><div class="tile-lbl">Total with versions</div><div class="tile-val">${gib(totalWithVer)} GiB</div><div class="tile-sub">current + all versions</div></div>
     <div class="tile" style="--tile-c:var(--red)"><div class="tile-lbl">Version overhead</div><div class="tile-val">${gib(totalVer)} GiB</div><div class="tile-sub">recoverable, current only</div></div>
     <div class="tile" style="--tile-c:var(--red)"><div class="tile-lbl">Avg version impact</div><div class="tile-val">${avgImpact}%</div><div class="tile-sub">overhead vs current size</div></div>
-    <div class="tile" style="--tile-c:var(--green)"><div class="tile-lbl">Recoverable / year</div><div class="tile-val">$${fmt(totalSavings*12)}</div><div class="tile-sub">$${fmt(totalSavings)}/mo · SharePoint $0.15 vs ADLS $0.003/GB</div></div>
+    <div class="tile" style="--tile-c:var(--green)"><div class="tile-lbl">Recoverable / year</div><div class="tile-val">$${fmt(totalSavings*GB2GiB*12)}</div><div class="tile-sub">$${fmt(totalSavings*GB2GiB)}/mo · SharePoint $0.15 vs ADLS $0.003/GiB</div></div>
   `;
 }
 
@@ -544,7 +544,7 @@ function renderTable(){
       <td class="num">${s.pctQuota}%</td>
       <td class="num">${gib1(s.versionsGB)}</td>
       <td class="num">${impactPill(s.impact)}</td>
-      <td class="num">$${fmt(s.savings*12)}</td>
+      <td class="num">$${fmt(s.savings*GB2GiB*12)}</td>
     </tr>
   `).join('') || '<tr><td colspan="9" style="text-align:center;color:var(--white3);padding:24px">No sites match these filters</td></tr>';
 
@@ -600,7 +600,7 @@ async function openDrill(id){
       <div class="tile" style="--tile-c:var(--blue)"><div class="tile-lbl">Total files</div><div class="tile-val">${fmt(s.totalFiles)}</div></div>
       <div class="tile" style="--tile-c:var(--blue)"><div class="tile-lbl">Storage used</div><div class="tile-val">${gib1(s.storageGB)} GiB</div><div class="tile-sub">${s.pctQuota}% of ${gib(s.quotaGB)} GiB quota</div></div>
       <div class="tile" style="--tile-c:var(--red)"><div class="tile-lbl">Version overhead</div><div class="tile-val">${gib1(s.versionsGB)} GiB</div><div class="tile-sub">${s.impact}% version impact</div></div>
-      <div class="tile" style="--tile-c:var(--green)"><div class="tile-lbl">Recoverable / year</div><div class="tile-val">$${fmt(s.savings*12)}</div><div class="tile-sub">$${fmt(s.savings)}/mo · keep current only, archive rest to ADLS</div></div>
+      <div class="tile" style="--tile-c:var(--green)"><div class="tile-lbl">Recoverable / year</div><div class="tile-val">$${fmt(s.savings*GB2GiB*12)}</div><div class="tile-sub">$${fmt(s.savings*GB2GiB)}/mo · keep current only, archive rest to ADLS</div></div>
     </div>
     ${filesHtml}
   `;
@@ -786,28 +786,22 @@ boot();
     } else {
       over=ss.reduce(function(a,s){return a+(s.overGB||0);},0);
     }
-    // "Data archived to date" = overhead of files that are CURRENTLY archived
-    // (archived:true in the tree). _reflect_archive stashes each file's freed
-    // overhead in _archivedOverGB; sum it across every loaded site so the tile
-    // reflects real archived data instead of a hard-coded 0.
-    var archived=0;
-    try{
-      Object.keys(TREE||{}).forEach(function(st){
-        (TREE[st]||[]).forEach(function(f){
-          if(f && f.archived){ archived += (f._archivedOverGB || f.overGB || 0); }
-        });
-      });
-    }catch(_e){}
-    var save = over*(RATE_SP-RATE_ADLS)*12;  // potential annual $ if offloaded
+    // "Data archived to date" comes from tree/summary (backend sums
+    // _archivedOverGB from tree.json — persisted by _reflect_archive).
+    var archived=(TREE_SUMMARY&&TREE_SUMMARY.archivedGB)||0;
+    var archivedFiles=(TREE_SUMMARY&&TREE_SUMMARY.archivedFiles)||0;
+    // total addressable = remaining overhead + already-archived overhead
+    var totalAddr = over + archived;
+    var save = totalAddr*GB2GiB*(RATE_SP-RATE_ADLS)*12;  // potential annual $ if offloaded (GiB-based)
     var g=function(id){return document.getElementById(id);};
     if(g('mig-t-sites')) g('mig-t-sites').textContent=sites.length;
     if(g('mig-t-files')) g('mig-t-files').textContent=files.toLocaleString();
     if(g('mig-t-archived')) g('mig-t-archived').textContent=sz(archived);
-    if(g('mig-t-addr')) g('mig-t-addr').textContent='of '+sz(over)+' addressable';
-    if(g('mig-t-pct')) g('mig-t-pct').textContent=(over? (archived/over*100).toFixed(0):0)+'%';
+    if(g('mig-t-addr')) g('mig-t-addr').textContent='of '+sz(totalAddr)+' addressable';
+    if(g('mig-t-pct')) g('mig-t-pct').textContent=(totalAddr? (archived/totalAddr*100).toFixed(0):0)+'%';
     if(g('mig-t-save')) g('mig-t-save').textContent='$'+Math.round(save).toLocaleString();
-    if(g('mig-prog-label')) g('mig-prog-label').textContent=sz(archived)+' of '+sz(over)+' addressable overhead archived';
-    if(g('mig-prog-bar')){ var p=over?(archived/over*100):0; g('mig-prog-bar').style.width=p+'%'; g('mig-prog-bar').textContent=p.toFixed(0)+'%'; }
+    if(g('mig-prog-label')) g('mig-prog-label').textContent=sz(archived)+' of '+sz(totalAddr)+' addressable overhead archived';
+    if(g('mig-prog-bar')){ var p=totalAddr?(archived/totalAddr*100):0; g('mig-prog-bar').style.width=Math.min(p,100)+'%'; g('mig-prog-bar').textContent=p.toFixed(0)+'%'; }
   }
   // build nested {folders:{}, files:[]} from flat file list using each file's path
   function buildTree(files){

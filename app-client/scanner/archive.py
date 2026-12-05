@@ -37,7 +37,7 @@ ARCHIVE_CONTAINER = os.environ.get("ARCHIVE_CONTAINER", "archived-files")
 ADLS_CONN = os.environ.get("ADLS_CONN_STRING", "")
 KEEP_VERSIONS = int(os.environ.get("KEEP_VERSIONS", "1"))   # keep newest N live
 # how many version downloads/uploads to run at once (throttle-safe, like the scanner)
-ARCHIVE_WORKERS = int(os.environ.get("ARCHIVE_WORKERS", "8"))
+ARCHIVE_WORKERS = int(os.environ.get("ARCHIVE_WORKERS", "1"))
 # running count of how many times we backed off on throttling (429/503). A
 # background site-archival reads this to show "waiting on throttling…" in the UI.
 THROTTLE_WAITS = 0
@@ -87,15 +87,19 @@ def _now():
 # ---------------------------------------------------------------------------
 # ADLS (hierarchical)
 # ---------------------------------------------------------------------------
+_fs_cache = {"client": None}
+
 def _fs():
-    from azure.storage.filedatalake import DataLakeServiceClient
-    svc = DataLakeServiceClient.from_connection_string(ADLS_CONN)
-    fs = svc.get_file_system_client(ARCHIVE_CONTAINER)
-    try:
-        fs.create_file_system()
-    except Exception:
-        pass
-    return fs
+    if _fs_cache["client"] is None:
+        from azure.storage.filedatalake import DataLakeServiceClient
+        svc = DataLakeServiceClient.from_connection_string(ADLS_CONN)
+        fs = svc.get_file_system_client(ARCHIVE_CONTAINER)
+        try:
+            fs.create_file_system()
+        except Exception:
+            pass
+        _fs_cache["client"] = fs
+    return _fs_cache["client"]
 
 
 def _archive_dir(site_host_path, item_path, file_name):
@@ -112,6 +116,21 @@ def _adls_put(path, data):
     fc = _fs().get_file_client(path)
     fc.upload_data(data, overwrite=True)
     return path
+
+
+def _adls_put_stream(path, stream, length=None):
+    """Upload from a stream/iterator in chunks — constant memory."""
+    fc = _fs().get_file_client(path)
+    fc.create_file()
+    offset = 0
+    CHUNK = 64 * 1024 * 1024  # 64 MB
+    for chunk in (stream.iter_content(chunk_size=CHUNK) if hasattr(stream, 'iter_content') else stream):
+        if not chunk:
+            continue
+        fc.append_data(chunk, offset=offset, length=len(chunk))
+        offset += len(chunk)
+    fc.flush_data(offset)
+    return path, offset
 
 
 def _adls_get(path):
@@ -161,11 +180,29 @@ def _download_current(drive_id, item_id):
     return r.content
 
 
+def _download_current_stream(drive_id, item_id):
+    """Stream download — returns response object for chunked reading."""
+    r = requests.get(f"{GRAPH}/drives/{drive_id}/items/{item_id}/content",
+                     headers=_h(), allow_redirects=True, timeout=600,
+                     stream=True)
+    r.raise_for_status()
+    return r
+
+
 def _list_versions(drive_id, item_id):
+    import time
+    global THROTTLE_WAITS
     vs, url = [], (f"{GRAPH}/drives/{drive_id}/items/{item_id}/versions"
                    "?$select=id,size,lastModifiedDateTime&$top=200")
     while url:
-        r = requests.get(url, headers=_h(), timeout=60)
+        for attempt in range(6):
+            r = requests.get(url, headers=_h(), timeout=60)
+            if r.status_code in (429, 503, 509):
+                wait = int(r.headers.get("Retry-After", 0)) or (2 ** attempt)
+                THROTTLE_WAITS += 1
+                time.sleep(min(wait, 30))
+                continue
+            break
         if r.status_code != 200:
             break
         b = r.json()
@@ -175,9 +212,17 @@ def _list_versions(drive_id, item_id):
 
 
 def _download_version(drive_id, item_id, version_id):
-    r = requests.get(
-        f"{GRAPH}/drives/{drive_id}/items/{item_id}/versions/{version_id}/content",
-        headers=_h(), allow_redirects=True, timeout=300)
+    import time
+    global THROTTLE_WAITS
+    url = f"{GRAPH}/drives/{drive_id}/items/{item_id}/versions/{version_id}/content"
+    for attempt in range(6):
+        r = requests.get(url, headers=_h(), allow_redirects=True, timeout=300)
+        if r.status_code in (429, 503, 509):
+            wait = int(r.headers.get("Retry-After", 0)) or (2 ** attempt)
+            THROTTLE_WAITS += 1
+            time.sleep(min(wait, 30))
+            continue
+        break
     if r.status_code == 200:
         return r.content
     return None
@@ -228,37 +273,57 @@ def _delete_version(drive_id, item_id, version_id):
 
 
 def _trim_old_versions(drive_id, item_id, keep_version_ids):
-    """Delete every prior version EXCEPT the ones in keep_version_ids (normally
-    just the current/newest). This is the real archival action: the live file
-    stays, its old versions leave SharePoint, quota is freed. Returns
-    (deleted_count, failed_list). Runs the deletes in parallel (throttle-safe)."""
-    # fetch the current version list fresh
-    vs, url = [], (f"{GRAPH}/drives/{drive_id}/items/{item_id}/versions"
-                   "?$select=id&$top=200")
-    while url:
-        r = requests.get(url, headers=_h(), timeout=60)
-        if r.status_code != 200:
-            break
-        b = r.json()
-        vs.extend(b.get("value", []))
-        url = b.get("@odata.nextLink")
+    """Delete every prior version EXCEPT the ones in keep_version_ids using
+    Graph $batch API (20 deletes per call = 20x fewer HTTP requests).
+    The live file stays, its old versions leave SharePoint, quota is freed.
+    Returns (deleted_count, failed_list)."""
+    import time
+    global THROTTLE_WAITS
+    vs = _list_versions(drive_id, item_id)
     keep = set(str(k) for k in keep_version_ids)
     to_delete = [v.get("id") for v in vs if str(v.get("id")) not in keep]
 
     deleted, failed = 0, []
-    def _one(vid):
-        ok, detail = _delete_version(drive_id, item_id, vid)
-        return ok, detail
-    if to_delete:
-        # version DELETE throttles easily on big files, so use fewer workers than
-        # the download path; _delete_version also retries on 429/503.
-        del_workers = max(2, min(ARCHIVE_WORKERS, 4))
-        with ThreadPoolExecutor(max_workers=del_workers) as ex:
-            for ok, detail in ex.map(_one, to_delete):
-                if ok:
+    # $batch: up to 20 requests per call
+    for i in range(0, len(to_delete), 20):
+        chunk = to_delete[i:i+20]
+        batch_body = {
+            "requests": [
+                {
+                    "id": str(idx),
+                    "method": "DELETE",
+                    "url": f"/drives/{drive_id}/items/{item_id}/versions/{vid}",
+                }
+                for idx, vid in enumerate(chunk)
+            ]
+        }
+        for attempt in range(6):
+            r = requests.post(
+                f"{GRAPH}/$batch",
+                headers={**_h(), "Content-Type": "application/json"},
+                json=batch_body, timeout=120)
+            if r.status_code in (429, 503, 509):
+                wait = int(r.headers.get("Retry-After", 0)) or (2 ** attempt)
+                THROTTLE_WAITS += 1
+                time.sleep(min(wait, 30))
+                continue
+            break
+
+        if r.status_code == 200:
+            for resp in r.json().get("responses", []):
+                if resp.get("status") in (200, 204):
                     deleted += 1
                 else:
-                    failed.append(detail)
+                    rid = int(resp.get("id", 0))
+                    vid = chunk[rid] if rid < len(chunk) else "?"
+                    failed.append(f"v{vid}: batch http {resp.get('status')}")
+        else:
+            for vid in chunk:
+                failed.append(f"v{vid}: batch call failed {r.status_code}")
+
+        if i + 20 < len(to_delete):
+            time.sleep(0.3)
+
     return deleted, failed
 
 
@@ -284,6 +349,18 @@ def archive_file(drive_id, item_id, site_host_path, item_path=None,
     path = item_path or ((pr.get("path", "") or "").split("root:", 1)[-1] + "/" + file_name)
     adir = _archive_dir(site_host_path, path, file_name)
     ext = file_name.rsplit(".", 1)[-1] if "." in file_name else "bin"
+
+    # Resume: skip files already fully archived in ADLS
+    if not dry_run:
+        try:
+            existing = json.loads(_adls_get(f"{adir}/metadata.json"))
+            if existing.get("state") in ("Verified", "SourceRecycled"):
+                log.info("skip already-archived %s (state=%s)", file_name, existing["state"])
+                return {"status": "ok", "state": existing["state"],
+                        "archiveDir": adir, "skipped": True,
+                        "message": f"Already archived (state={existing['state']}), skipped."}
+        except Exception:
+            pass
 
     versions = _list_versions(drive_id, item_id)
     version_bytes = sum((v.get("size") or 0) for v in versions)
@@ -338,11 +415,22 @@ def archive_file(drive_id, item_id, site_host_path, item_path=None,
     # Permissions BEFORE anything is touched (restore needs them).
     meta["permissions"] = _capture_permissions(drive_id, item_id)
 
-    # --- Copied: current bytes -> ADLS, hashed ---
-    data = _download_current(drive_id, item_id)
-    src_hash = _sha256(data)
-    _adls_put(f"{adir}/current.{ext}", data)
-    _step("Copied", sha256=src_hash, bytesCopied=len(data))
+    # --- Copied: current bytes -> ADLS, streamed in 64 MB chunks ---
+    resp = _download_current_stream(drive_id, item_id)
+    h = hashlib.sha256()
+    fc = _fs().get_file_client(f"{adir}/current.{ext}")
+    fc.create_file()
+    offset = 0
+    _CHUNK = 64 * 1024 * 1024
+    for chunk in resp.iter_content(chunk_size=_CHUNK):
+        if not chunk:
+            continue
+        h.update(chunk)
+        fc.append_data(chunk, offset=offset, length=len(chunk))
+        offset += len(chunk)
+    fc.flush_data(offset)
+    src_hash = h.hexdigest()
+    _step("Copied", sha256=src_hash, bytesCopied=offset)
 
     # --- VersionsCopied: prior versions -> ADLS/versions/ ---
     # Each version is independent (own blob, order-agnostic), so download+upload
@@ -351,6 +439,7 @@ def archive_file(drive_id, item_id, site_host_path, item_path=None,
     archived_versions = []
     if include_versions and older:
         def _one_version(v):
+            import gc
             vid = v.get("id")
             vb = _download_version(drive_id, item_id, vid)
             if vb is None:
@@ -358,8 +447,12 @@ def archive_file(drive_id, item_id, site_host_path, item_path=None,
             safe_v = str(vid).replace(".", "_")
             vpath = f"{adir}/versions/{safe_v}_{file_name}"
             _adls_put(vpath, vb)
+            vlen = len(vb)
+            vhash = _sha256(vb)
+            del vb
+            gc.collect()
             return {"versionId": vid, "status": "archived",
-                    "sha256": _sha256(vb), "bytes": len(vb),
+                    "sha256": vhash, "bytes": vlen,
                     "blobPath": vpath,
                     "lastModified": v.get("lastModifiedDateTime")}
         with ThreadPoolExecutor(max_workers=ARCHIVE_WORKERS) as ex:
@@ -369,9 +462,12 @@ def archive_file(drive_id, item_id, site_host_path, item_path=None,
           versionsArchived=len(archived_versions) - len(failed),
           versionsFailed=len(failed))
 
-    # --- Verified: read back, compare hash ---
-    rt = _adls_get(f"{adir}/current.{ext}")
-    if _sha256(rt) != src_hash:
+    # --- Verified: read back in chunks, compare hash ---
+    dl = _fs().get_file_client(f"{adir}/current.{ext}").download_file()
+    vh = hashlib.sha256()
+    for chunk in dl.chunks():
+        vh.update(chunk)
+    if vh.hexdigest() != src_hash:
         _step("Failed", error="hash mismatch on roundtrip")
         return {"status": "error", "message": "SHA-256 verification failed. "
                 "Original left untouched.", "archiveDir": adir}
@@ -491,29 +587,41 @@ def restore_file(archive_dir):
                        "written back; prior versions remain in ADLS."}
 
 
+_archived_cache = {"data": None, "ts": 0}
+
 def list_archived():
     """List every archived file in ADLS with its metadata, keyed by the
     original path so the dashboard can mark/colour archived files. Reads each
-    metadata.json under archived-files/."""
+    metadata.json under archived-files/. Results are cached for 30s."""
+    import time
+    now = time.time()
+    if _archived_cache["data"] is not None and now - _archived_cache["ts"] < 30:
+        return _archived_cache["data"]
     out = {}
     try:
         fs = _fs()
     except Exception:
         return out
-    for p in fs.get_paths(recursive=True):
-        if p.is_directory or not p.name.endswith("/metadata.json"):
-            continue
+    try:
+        meta_paths = [p.name for p in fs.get_paths(recursive=True)
+                      if not p.is_directory and p.name.endswith("/metadata.json")]
+    except Exception:
+        return _archived_cache.get("data") or out
+    from concurrent.futures import ThreadPoolExecutor as _TPE
+    def _read_one(pname):
         try:
-            meta = json.loads(_adls_get(p.name))
+            return pname, json.loads(_adls_get(pname))
         except Exception:
+            return pname, None
+    with _TPE(max_workers=8) as pool:
+        results = pool.map(_read_one, meta_paths)
+    for pname, meta in results:
+        if meta is None:
             continue
-        adir = p.name.rsplit("/metadata.json", 1)[0]
+        adir = pname.rsplit("/metadata.json", 1)[0]
         site = meta.get("site", "")
         key = (site.replace("https://", "").replace("http://", ""))
         state = meta.get("state")
-        # A record is still "actively archived" (file lives in ADLS, not in
-        # SharePoint) only for these states. Once unarchived/restored the file is
-        # back in SharePoint, so the dashboard must NOT mark it archived anymore.
         active = state in ("Copied", "VersionsCopied", "Verified",
                             "StubWritten", "SourceRecycled")
         entry = {
@@ -528,6 +636,8 @@ def list_archived():
             "origSize": meta.get("origSize"),
         }
         out.setdefault(key, []).append(entry)
+    _archived_cache["data"] = out
+    _archived_cache["ts"] = now
     return out
 
 

@@ -68,40 +68,82 @@ def list_sites(include_system=False):
 # ---------------------------------------------------------------------------
 # site helpers
 # ---------------------------------------------------------------------------
+def _graph_get_with_retry(url, label="graph"):
+    """GET with retry on 429/503/509 and network errors."""
+    import time
+    for attempt in range(6):
+        try:
+            r = requests.get(url, headers=archive._h(), timeout=60)
+        except (requests.exceptions.ConnectionError,
+                requests.exceptions.Timeout) as exc:
+            log.warning("%s retry %d/6 (network): %s", label, attempt + 1, exc)
+            time.sleep(min(2 ** attempt, 30))
+            continue
+        if r.status_code in (429, 503, 509):
+            wait = int(r.headers.get("Retry-After", 0)) or (2 ** attempt)
+            log.warning("%s retry %d/6 (http %d), wait %ds",
+                        label, attempt + 1, r.status_code, wait)
+            time.sleep(min(wait, 30))
+            continue
+        return r
+    raise RuntimeError(f"{label}: failed after 6 attempts")
+
+
 def _site_id(site_url):
     sel = site_url.replace("https://", "").replace("http://", "")
     host = sel.split("/")[0]
     rel = "/".join(sel.split("/")[1:])
     url = f"{GRAPH}/sites/{host}:/{rel}" if rel else f"{GRAPH}/sites/{host}"
-    r = requests.get(url, headers=archive._h(), timeout=60)
+    r = _graph_get_with_retry(url, "site_id")
     r.raise_for_status()
     return r.json()["id"]
 
 
 def _site_drives(site_id):
-    r = requests.get(f"{GRAPH}/sites/{site_id}/drives?$select=id,name",
-                     headers=archive._h(), timeout=60)
+    r = _graph_get_with_retry(
+        f"{GRAPH}/sites/{site_id}/drives?$select=id,name", "site_drives")
     r.raise_for_status()
     return r.json().get("value", [])
 
 
 def _walk(drive_id, folder="root"):
     """Yield (item_id, name, size, path) for every file in a drive."""
+    import time
     stack = [(folder, "")]
     while stack:
         fid, base = stack.pop()
         url = (f"{GRAPH}/drives/{drive_id}/items/{fid}/children?$top=200"
                "&$select=id,name,size,file,folder,parentReference")
         while url:
-            r = requests.get(url, headers=archive._h(), timeout=60)
-            if r.status_code != 200:
+            data = None
+            for attempt in range(6):
+                try:
+                    r = requests.get(url, headers=archive._h(), timeout=60)
+                except (requests.exceptions.ConnectionError,
+                        requests.exceptions.Timeout) as exc:
+                    log.warning("_walk retry %d/6 (network): %s", attempt + 1, exc)
+                    time.sleep(min(2 ** attempt, 30))
+                    continue
+                if r.status_code in (429, 503, 509):
+                    wait = int(r.headers.get("Retry-After", 0)) or (2 ** attempt)
+                    log.warning("_walk retry %d/6 (http %d), wait %ds",
+                                attempt + 1, r.status_code, wait)
+                    time.sleep(min(wait, 30))
+                    continue
+                if r.status_code != 200:
+                    log.warning("_walk skip folder %s (http %d)", fid, r.status_code)
+                    break
+                data = r.json()
                 break
-            for it in r.json().get("value", []):
+            if data is None:
+                log.error("_walk giving up on folder %s after 6 attempts", fid)
+                break
+            for it in data.get("value", []):
                 if "folder" in it:
                     stack.append((it["id"], base + "/" + it["name"]))
                 elif "file" in it:
                     yield it["id"], it["name"], it.get("size", 0), base + "/" + it["name"]
-            url = r.json().get("@odata.nextLink")
+            url = data.get("@odata.nextLink")
 
 
 # ---------------------------------------------------------------------------
@@ -119,9 +161,8 @@ def scan_site(site_url, min_size_mb=0):
                 continue
             files += 1
             total_cur += size
-            if len(sample) < 200:
-                sample.append({"itemId": item_id, "driveId": d["id"],
-                               "name": name, "size": size, "path": path})
+            sample.append({"itemId": item_id, "driveId": d["id"],
+                           "name": name, "size": size, "path": path})
     return {"status": "ok", "readOnly": True, "site": site_url,
             "drives": len(drives), "files": files,
             "currentBytes": total_cur, "sample": sample,
@@ -185,3 +226,164 @@ def restore_file(archive_dir):
     # real restore (upload current + replay versions + reapply permissions)
     # added when write perms land — same flow as backend/api restorefile
     return {"status": "error", "message": "write-path restore not enabled yet"}
+
+
+# ---------------------------------------------------------------------------
+# listversions — merge live SharePoint versions + archived ADLS versions
+# ---------------------------------------------------------------------------
+def list_versions(file_name, site_url=None):
+    """Return merged version list (live SP + archived ADLS) for a file."""
+    import json
+
+    if not file_name:
+        return {"status": "error", "message": "file_name required"}
+
+    headers = archive._h()
+
+    # --- find the file across drives ---
+    file_id = None
+    drive_id = None
+
+    if site_url:
+        sid = _site_id(site_url)
+        drives = _site_drives(sid)
+    else:
+        search_url = (f"{GRAPH}/search/query")
+        body = {"requests": [{"entityTypes": ["driveItem"],
+                               "query": {"queryString": f"filename:{file_name}"},
+                               "from": 0, "size": 5}]}
+        r = requests.post(search_url, headers=headers, json=body, timeout=30)
+        if r.status_code == 200:
+            hits = r.json().get("value", [{}])[0].get("hitsContainers", [{}])[0].get("hits", [])
+            for hit in hits:
+                res = hit.get("resource", {})
+                if res.get("name") == file_name:
+                    file_id = res.get("id")
+                    pr = res.get("parentReference", {})
+                    drive_id = pr.get("driveId")
+                    break
+        if not file_id:
+            drives = []
+            import os as _os
+            for su in (_os.environ.get("SITE_URLS") or "").split(","):
+                su = su.strip()
+                if not su:
+                    continue
+                try:
+                    sid = _site_id(su)
+                    drives.extend(_site_drives(sid))
+                except Exception:
+                    pass
+
+    if not file_id:
+        for d in (drives if 'drives' in dir() else []):
+            try:
+                url = f"{GRAPH}/drives/{d['id']}/root:/{file_name}"
+                r = _graph_get_with_retry(url, "find_file")
+                if r.status_code == 200:
+                    file_id = r.json().get("id")
+                    drive_id = d["id"]
+                    break
+            except Exception:
+                continue
+
+    # --- live SharePoint versions ---
+    sp_versions = []
+    if file_id and drive_id:
+        try:
+            vurl = f"{GRAPH}/drives/{drive_id}/items/{file_id}/versions"
+            r = _graph_get_with_retry(vurl, "versions")
+            if r.status_code == 200:
+                sp_versions = r.json().get("value", [])
+        except Exception:
+            pass
+
+    # --- archived versions from ADLS ---
+    archived_versions = {}
+    suffix = f"_{file_name}"
+    try:
+        fs = archive._fs()
+        paths = fs.get_paths(path="versions", recursive=True)
+        for p in paths:
+            pname = p.name.split("/")[-1]
+            if pname.endswith(suffix):
+                safe_v = pname[: -len(suffix)]
+                vid = safe_v.replace("_", ".")
+                archived_versions[vid] = {
+                    "name": pname,
+                    "size": p.content_length or 0
+                }
+    except Exception:
+        pass
+
+    # also check per-site archive dirs for versions
+    try:
+        fs = archive._fs()
+        all_paths = fs.get_paths(recursive=True)
+        for p in all_paths:
+            if "/versions/" in p.name:
+                pname = p.name.split("/")[-1]
+                if pname.endswith(suffix):
+                    safe_v = pname[: -len(suffix)]
+                    vid = safe_v.replace("_", ".")
+                    if vid not in archived_versions:
+                        archived_versions[vid] = {
+                            "name": pname,
+                            "size": p.content_length or 0
+                        }
+    except Exception:
+        pass
+
+    # --- merge ---
+    sp_ids = set()
+    result = []
+
+    for v in sp_versions:
+        vid = v.get("id", "")
+        sp_ids.add(vid)
+        result.append({
+            "label": vid,
+            "modifiedBy": (v.get("lastModifiedBy") or {}).get("user", {}).get("displayName", "Unknown"),
+            "modifiedAt": (v.get("lastModifiedDateTime") or "")[:10],
+            "sizeMB": round((v.get("size") or 0) / (1024 * 1024), 2),
+            "comment": v.get("fields", {}).get("Comment", "") if v.get("fields") else "",
+            "isArchived": vid in archived_versions,
+        })
+
+    for vid, info in archived_versions.items():
+        if vid not in sp_ids:
+            result.append({
+                "label": vid,
+                "modifiedBy": "Archived",
+                "modifiedAt": "",
+                "sizeMB": round(info["size"] / (1024 * 1024), 2),
+                "comment": "",
+                "isArchived": True,
+            })
+
+    def _vkey(v):
+        try:
+            return float(v["label"])
+        except Exception:
+            return 0.0
+    result.sort(key=_vkey, reverse=True)
+
+    # --- savings ---
+    SP_RATE = 0.20
+    ADLS_RATE = 0.01
+    arch_bytes = sum((v["sizeMB"] or 0) * 1024 * 1024 for v in result if v.get("isArchived"))
+    live_bytes = sum((v["sizeMB"] or 0) * 1024 * 1024 for v in result if not v.get("isArchived"))
+    arch_gb = arch_bytes / (1024 ** 3)
+    monthly = arch_gb * (SP_RATE - ADLS_RATE)
+
+    savings = {
+        "archived_bytes": int(arch_bytes),
+        "live_bytes": int(live_bytes),
+        "archived_mb": round(arch_bytes / (1024 * 1024), 2),
+        "monthly_saving_usd": round(monthly, 4),
+        "yearly_saving_usd": round(monthly * 12, 4),
+        "sp_rate_per_gb_month": SP_RATE,
+        "adls_rate_per_gb_month": ADLS_RATE
+    }
+
+    return {"status": "success", "versions": result, "savings": savings}
